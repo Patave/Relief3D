@@ -210,13 +210,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div id="skinBox"><label for="skin">Épaisseur de la peau colorée <span class="val" id="skinV"></span></label>
         <input type="range" id="skin" min="0.4" max="3" step="0.2" value="1.2"></div>
         <div id="kitBox">
-          <label for="tol">Jeu d’assemblage <span class="val" id="tolV"></span></label>
-          <input type="range" id="tol" min="0" max="0.4" step="0.05" value="0.15">
+          <label for="tol">Jeu entre deux pièces <span class="val" id="tolV"></span></label>
+          <input type="range" id="tol" min="0.1" max="0.5" step="0.05" value="0.2">
           <label for="minA">Pièce la plus petite <span class="val" id="minAV"></span></label>
           <input type="range" id="minA" min="0" max="100" step="2" value="10">
           <label for="floor">Fond des logements <span class="val" id="floorV"></span></label>
           <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2">
           <p class="note" id="kitN"></p>
+          <button class="sm" id="dtest">Télécharger un essai d’assemblage (carré de 40 mm)</button>
+          <p class="note">Avant de tout imprimer : un morceau de 40 × 40 mm de votre maquette, à l’endroit où il y a le plus de couleurs, avec le même jeu. Imprimez-le avec les mêmes filaments et réglages, puis ajustez le jeu.</p>
         </div>
         <label for="smooth">Nettoyage des petites taches <span class="val" id="smoothV"></span></label>
         <input type="range" id="smooth" min="0" max="4" step="1" value="1">
@@ -305,10 +307,10 @@ const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forê
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
   prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
-  cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.15,minA:10,floor:2,smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
+  cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());
-function load(){try{return JSON.parse(localStorage.getItem('relief3d-v8')||'{}')}catch(e){return{}}}
-function save(){try{localStorage.setItem('relief3d-v8',JSON.stringify(st))}catch(e){}}
+function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
+function save(){try{localStorage.setItem('relief3d-v9',JSON.stringify(st))}catch(e){}}
 let T={},G=null;
 
 /* ---------- terrain sources ---------- */
@@ -483,7 +485,7 @@ function targetStep(){return st.lh*(+st.prec||1)}
 function resolution(){
   let step=targetStep();
   if(T.g){const dataMM=st.size/((T.n-1)*st.crop/100);step=Math.max(step,dataMM)}
-  if(st.mode==='kit')step=Math.max(step,2.2*st.tol);
+  if(st.mode==='kit')step=Math.max(step,1.1*st.tol);
   const N=Math.max(50,Math.min(MAXN,Math.round(st.size/step)));
   return {N,step:st.size/N};
 }
@@ -561,7 +563,7 @@ function solid(mask,top,bot,opt={}){
   const inn=(i,j)=>i>=0&&j>=0&&i<N&&j<N&&mask(j*N+i);
   const pinch=v=>{const i=v%V,j=Math.floor(v/V),nw=inn(i-1,j-1),ne=inn(i,j-1),sw=inn(i-1,j),se=inn(i,j);return (nw&&se&&!ne&&!sw)||(ne&&sw&&!nw&&!se)};
   // a vertex where two cells touch only by a corner is split in two, so every edge stays manifold
-  const tol=opt.shrink||0,ty=(i,j)=>i<0||j<0||i>=N||j>=N||G.cl[j*N+i]===255?-1:mask(j*N+i)?1:0,bd=(p,q)=>p+q===1;
+  const tol=opt.shrink||0,cut=G.clip,ty=(i,j)=>{if(i<0||j<0||i>=N||j>=N||G.cl[j*N+i]===255||(cut&&!cut(j*N+i)))return -1;const q=j*N+i;return mask(q)?1:opt.keep&&opt.keep(q)?-1:0},bd=(p,q)=>p+q===1;
   const vx=(v,ci,cj,b)=>{const pv=pinch(v),side=(ci===v%V&&pv)?2:0,m=maps[side+b];
     if(m[v]<0){m[v]=P.n/3;const vi=v%V,vj=(v-vi)/V;let dx=0,dy=0;
       if(tol){let sx=0,sy=0;
@@ -616,13 +618,14 @@ function parts(){
   const {bc,bv}=G,isB=k=>bc[k]>0,top=v=>H[v]+bv[v];
   if(st.mode==='mono'){const f0=bandsSorted()[0].f,out=[{name:'Relief',f:f0,m:solid(inside,v=>H[v],()=>0,{flatBottom:true})}];
     if(G.nbc)out.push({name:'Bâtiments',f:f0,m:solid(isB,top,v=>H[v]-0.4)});return out}
-  if(st.mode==='kit'){const cf=G.cf,fl=Math.min(st.floor,st.base-0.6),out=[];
+  if(st.mode==='kit'){const cf0=G.cf,cut=G.clip||(()=>true),cf=G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0,fl=Math.min(st.floor,st.base-0.6),out=[],g2=st.tol/2;
+    // every boundary between two colours gets the full gap: each side moves back by half of it
     // socle: a floor plate plus the socle-colour areas at full height (overlapping by 0.3 mm, merged by the slicer)
-    const plate=solid(inside,()=>fl,()=>0,{flatBottom:true}),cols=solid(k=>cf[k]===st.filS,v=>H[v],()=>Math.max(0,fl-0.3),{flatBottom:true});
+    const plate=solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true}),cols=solid(k=>cf[k]===st.filS,v=>H[v],()=>Math.max(0,fl-0.3),{flatBottom:true,shrink:g2});
     out.push({name:'Socle',f:st.filS,m:plate,job:'socle'});if(cols.I.length)out.push({name:'Socle relief',f:st.filS,m:cols,job:'socle'});
-    if(G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS,top,v=>H[v]-0.3);if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job:'socle'})}
+    if(G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS,top,v=>H[v]-0.3,{shrink:g2,keep:k=>cf[k]===st.filS});if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job:'socle'})}
     for(let f=0;f<st.nfil;f++){if(f===st.filS)continue;
-      const m=solid(k=>cf[k]===f,v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),()=>fl,{flatBottom:true,shrink:st.tol});
+      const m=solid(k=>cf[k]===f,v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),()=>fl,{flatBottom:true,shrink:g2});
       if(m.I.length)out.push({name:st.fname[f]||('Filament '+(f+1)),f,m,job:'f'+f})}
     return out}
   const skin=Math.min(st.skin,st.base-0.4),out=[];
@@ -796,7 +799,7 @@ function stats(){if(!G)return;
   if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),pc=Object.entries(G.pieces).map(([f,n])=>`${n} ${st.fname[f].toLowerCase()}`);
     $('kitN').textContent=`À imprimer : le socle (${st.fname[st.filS].toLowerCase()}) puis ${pc.length?pc.join(', '):'aucune pièce'} pièce${Object.values(G.pieces).reduce((a,b)=>a+b,0)>1?'s':''}. `+
       (G.merged?`${nf(G.merged)} pièce${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'sont rendues':'est rendue'} à la couleur du socle. `:'')+
-      `Les logements ont un fond à ${nf(fl,1)} mm ; chaque pièce est réduite de ${nf(st.tol,2)} mm sur ses bords pour entrer sans forcer.`}
+      `Les logements ont un fond à ${nf(fl,1)} mm. Entre deux couleurs, il reste un espace de ${nf(st.tol,2)} mm (chaque côté recule de ${nf(st.tol/2,2)} mm), partout pareil : socle et pièces, pièces entre elles. Bords extérieurs de la maquette non réduits.`}
   $('dlN').textContent=st.mode==='kit'
     ?`3MF : un ZIP contenant un fichier par couleur (le socle, puis chaque couleur de pièces), chacun est une impression séparée. STL : un ZIP avec un fichier par couleur.`
     :st.mode==='ams'
@@ -1095,6 +1098,21 @@ $('d3mf').onclick=()=>busy('Préparation du 3MF…',async()=>{
     const {blob,n}=await make3MF(),fn=`${slug($('t1').value||T.name)}-${st.size}mm.3mf`;await saveFile(fn,blob);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(blob.size/1048576,1)} Mo · ${n} pièce${n>1?'s':''}.`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
+// assembly test: the 40 mm square of the model with the most colour boundaries
+$('dtest').onclick=()=>busy('Préparation de l’essai…',async()=>{
+  try{const {N,step,cf}=G,w=Math.min(N,Math.round(40/step)),sc=Math.max(1,Math.round(5/step));let best=null;
+    for(let j0=0;j0+w<=N;j0+=sc)for(let i0=0;i0+w<=N;i0+=sc){let b=0,out=0;
+      for(let j=j0;j<j0+w;j+=2)for(let i=i0;i<i0+w-1;i+=2){const a=cf[j*N+i];if(a<0){out++;continue}const c=cf[j*N+i+1],d=j+1<N?cf[(j+1)*N+i]:a;if(c>=0&&c!==a)b++;if(d>=0&&d!==a)b++}
+      if(out<w*w/16&&(!best||b>best.b))best={b,i0,j0}}
+    if(!best)best={b:0,i0:Math.floor((N-w)/2),j0:Math.floor((N-w)/2)};
+    G.clip=k=>{const i=k%N,j=(k-i)/N;return i>=best.i0&&i<best.i0+w&&j>=best.j0&&j<best.j0+w};
+    let all;try{all=parts()}finally{G.clip=null}
+    const jobs=[...new Set(all.map(p=>p.job))],base=`essai-${slug($('t1').value||T.name)}-jeu-${String(st.tol).replace('.',',')}mm`,fl=[];
+    for(const j of jobs){const ps=all.filter(p=>p.job===j&&p.m.I.length);if(!ps.length)continue;const {blob}=await make3MF(ps);
+      fl.push({name:`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
+    const z=await zip(fl,'application/zip');await saveFile(base+'.zip',z);
+    $('dlN').className='note';$('dlN').textContent=`${base}.zip : ${fl.length} fichiers 3MF (le socle et ${fl.length-1} couleur${fl.length>2?'s':''}) pour un carré de 40 mm, à l’emplacement le plus chargé en couleurs.`}
+  catch(e){$('dlN').className='note err';$('dlN').textContent='L’essai n’a pas pu être préparé.'}});
 $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
   try{let ps=parts();const base=`${slug($('t1').value||T.name)}-${st.size}mm`;
     if(st.mode==='kit'){const g={};for(const p of ps)(g[p.job]=g[p.job]||[]).push(p);
