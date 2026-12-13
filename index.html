@@ -158,6 +158,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <input type="range" id="base" min="2" max="25" step="1" value="6">
       <label for="sea">Mer</label>
       <div class="seg" id="sea"><button data-v="flat">Plate, au niveau 0</button><button data-v="bathy">Avec les fonds marins</button></div>
+      <label for="dc">Courbes de profondeur gravées dans la mer</label>
+      <select id="dc"><option value="auto">Automatique</option><option value="0">Aucune</option><option value="5">tous les 5 m</option><option value="10">tous les 10 m</option><option value="20">tous les 20 m</option><option value="50">tous les 50 m</option><option value="100">tous les 100 m</option><option value="200">tous les 200 m</option><option value="500">tous les 500 m</option></select>
+      <p class="note" id="dcN"></p>
+      <label for="coast">Marche au bord de la mer <span class="val" id="coastV"></span></label>
+      <input type="range" id="coast" min="0" max="4" step="0.2" value="0">
+      <label class="check"><input type="checkbox" id="trees"> Arbres en relief sur les forêts</label>
+      <div id="treeBox"><label for="treeD">Taille des arbres <span class="val" id="treeDV"></span></label>
+      <input type="range" id="treeD" min="0.6" max="3" step="0.1" value="1.2"></div>
+      <button class="sm" id="styIle" style="margin-top:10px">Appliquer le style « île » : mer bleu pâle gravée, arbres, sommets blancs</button>
     </section>
 
     <section>
@@ -190,6 +199,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <h3>Filaments</h3>
       <div class="row" style="align-items:center"><label for="nfil" style="margin:0">Nombre de filaments</label><input type="number" id="nfil" min="1" max="16" style="flex:0 0 90px"></div>
       <label class="check"><input type="checkbox" id="autoF"> Adapter les filaments au terrain</label>
+      <label for="pal">Style des couleurs</label><select id="pal"><option value="lagon">Lagon : mer bleue, sommets marron</option><option value="ile">Île : mer bleu pâle, prairie vert clair, sommets blancs</option></select>
       <p class="note err" id="mergeN"></p>
       <div id="fils"></div>
 
@@ -295,19 +305,19 @@ const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forê
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
   prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
-  cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.15,minA:10,floor:2,smooth:1,bld:1,bands:null,lay:false};
+  cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.15,minA:10,floor:2,smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());
-function load(){try{return JSON.parse(localStorage.getItem('relief3d-v7')||'{}')}catch(e){return{}}}
-function save(){try{localStorage.setItem('relief3d-v7',JSON.stringify(st))}catch(e){}}
+function load(){try{return JSON.parse(localStorage.getItem('relief3d-v8')||'{}')}catch(e){return{}}}
+function save(){try{localStorage.setItem('relief3d-v8',JSON.stringify(st))}catch(e){}}
 let T={},G=null;
 
 /* ---------- terrain sources ---------- */
 function tileImg(z,x,y){return new Promise((ok,ko)=>{const im=new Image();im.crossOrigin='anonymous';
   im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=256;const x2=c.getContext('2d',{willReadFrequently:true});x2.drawImage(im,0,0);ok(x2.getImageData(0,0,256,256).data)};
   im.onerror=()=>ko(new Error('tile'));im.src=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`})}
-async function fetchTerrain(lat,lon,wkm,n){
+async function fetchTerrain(lat,lon,wkm,n,zmax=14){
   const mpp=wkm*1000/n,R=Math.PI/180;
-  const z=Math.max(1,Math.min(14,Math.floor(Math.log2(156543.03*Math.cos(lat*R)/mpp)))),S=2**z*256;
+  const z=Math.max(1,Math.min(zmax,Math.floor(Math.log2(156543.03*Math.cos(lat*R)/mpp)))),S=2**z*256;
   const pts=new Float64Array(2*n*n);let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
     const dx=(i/(n-1)-.5)*wkm*1000,dy=(.5-j/(n-1))*wkm*1000;
@@ -396,7 +406,8 @@ async function orthoScore(lat,lon,wkm,n,g,s){
   await Promise.all(keys.map(t=>{const[x,y]=t.split(',').map(Number);return orthoTile(z,x,y).then(d=>tiles[t]=d)}));
   let got=0;
   for(let k=0;k<n*n;k++){if(g[k]>=0.3)continue;const x=px[2*k],y=px[2*k+1],d=tiles[Math.floor(x/256)+','+Math.floor(y/256)];if(!d)continue;
-    const o=((Math.floor(y)%256)*256+(Math.floor(x)%256))*4;s[k]=Math.min(255,Math.round(.3*d[o]+.59*d[o+1]+.11*d[o+2]));got++}
+    const o=((Math.floor(y)%256)*256+(Math.floor(x)%256))*4;if(Math.min(d[o],d[o+1],d[o+2])>232||d[o+3]<200)continue; // blank tile: no photo there
+    s[k]=Math.min(255,Math.round(.3*d[o]+.59*d[o+1]+.11*d[o+2]));got++}
   return got>0;
 }
 // land cover by rules (slope), refined with OpenStreetMap
@@ -491,6 +502,32 @@ function buildGrid(){
       for(let b=-1;b<=1;b++)for(let a=-1;a<=1;a++){const ii=i+a,jj=j+b;if(ii<0||jj<0||ii>=N||jj>=N)continue;const v=o[jj*N+ii];if(v!==255)cnt[v]++}
       let best=o[k2];for(let v=0;v<9;v++)if(cnt[v]>cnt[best])best=v;if(cnt[o[k2]]<=2)cl[k2]=best}}
   for(let v=0;v<V*V;v++)H[v]=st.base+(E[v]-mn)*k;
+  // sea / land per vertex: a vertex is sea when every cell around it is sea
+  const isSea=c=>c===5||c===7,seaV=new Uint8Array(V*V),landV=new Uint8Array(V*V);
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const c=cl[j*N+i];if(c===255)continue;const vs=[j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1];
+    for(const v of vs){if(isSea(c))seaV[v]|=1;else landV[v]=1}}
+  // step at the coast: land raised above the flat sea
+  if(st.coast>0)for(let v=0;v<V*V;v++)if(landV[v])H[v]+=st.coast;
+  // trees: small domes on forest areas (stylised, fixed size in mm)
+  let ntree=0;
+  if(st.trees&&step<=st.treeD/2.2){const fV=new Uint8Array(V*V),bad=new Uint8Array(V*V);
+    for(let j=0;j<N;j++)for(let i=0;i<N;i++){const c=cl[j*N+i];if(c===255)continue;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1]){if(c===4)fV[v]=1;else bad[v]=1}}
+    const D=st.treeD,r=D/2,hT=D*.75,sp=D*.8,bump=new Float32Array(V*V),rnd=(a,b)=>{let x=Math.sin(a*127.1+b*311.7)*43758.5453;return x-Math.floor(x)};
+    const ns=Math.ceil(st.size/sp);
+    for(let b=0;b<ns;b++)for(let a=0;a<ns;a++){const x=(a+.5+(rnd(a,b)-.5)*.7)*sp,y=(b+.5+(rnd(b,a+7)-.5)*.7)*sp,ci=Math.floor(x/step),cj=Math.floor(y/step);
+      if(ci<0||cj<0||ci>=N||cj>=N||cl[cj*N+ci]!==4)continue;const rr=r*(.8+.4*rnd(a+3,b+5)),R2=rr*rr;ntree++;
+      for(let vj=Math.max(0,Math.floor((y-rr)/step));vj<=Math.min(N,Math.ceil((y+rr)/step));vj++)for(let vi=Math.max(0,Math.floor((x-rr)/step));vi<=Math.min(N,Math.ceil((x+rr)/step));vi++){
+        const v=vj*V+vi;if(!fV[v]||bad[v])continue;const d2=(vi*step-x)**2+(vj*step-y)**2;if(d2>=R2)continue;bump[v]=Math.max(bump[v],hT*rr/r*Math.sqrt(1-d2/R2))}}
+    for(let v=0;v<V*V;v++)H[v]+=bump[v]}
+  // depth contours engraved in the sea
+  let dcI=0,dcMax=0;
+  if(st.dc!=='0'){const Dm=new Float32Array(V*V);
+    for(let j=0;j<V;j++)for(let i=0;i<V;i++){const v=j*V+i;if(seaV[v]&&!landV[v]){Dm[v]=hAt(i/N*2-1,1-j/N*2);if(Dm[v]<dcMax)dcMax=Dm[v]}}
+    dcI=st.dc==='auto'?([5,10,20,25,50,100,200,250,500,1000].find(x=>-dcMax/x<=10)||1000):+st.dc;
+    const gd=Math.max(2*st.lh,0.4),half2=0.28;
+    if(-dcMax>dcI*.8)for(let j=1;j<N;j++)for(let i=1;i<N;i++){const v=j*V+i;if(!(Dm[v]<-1))continue;
+      const gx=(Dm[v+1]-Dm[v-1])/(2*step),gy=(Dm[v+V]-Dm[v-V])/(2*step),g=Math.hypot(gx,gy);if(!(g>1e-6)||!Dm[v+1]||!Dm[v-1]||!Dm[v+V]||!Dm[v-V])continue;
+      const fr=((-Dm[v])%dcI+dcI)%dcI,dist=Math.min(fr,dcI-fr)/g;if(dist<half2)H[v]-=gd}}
   // buildings: real height (m) × vertical scale × chosen factor, at least two layers; none with the surface model (already in it)
   const bc=new Float32Array(N*N),bv=new Float32Array(V*V);let nbc=0;
   if(st.bld>0&&!T.mns)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(cl[q]!==6)continue;
@@ -499,7 +536,7 @@ function buildGrid(){
     for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])bv[v]=Math.max(bv[v],mm)}
   let hmax=0;for(let v=0;v<V*V;v++)hmax=Math.max(hmax,H[v]+bv[v]);
   const {cf,pieces,merged}=cellFil(cl,N,step);
-  return {N,V,step,half,H,E,cl,cf,pieces,merged,mn,mx,k,hmax,bc,bv,nbc};
+  return {N,V,step,half,H,E,cl,cf,pieces,merged,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax};
 }
 // filament of each cell; in « pièces à coller » mode, pieces smaller than minA go to the socle colour
 function cellFil(cl,N,step){
@@ -608,6 +645,9 @@ function defaults(){
 // colour groups: [categories, colour, name, importance]
 const GRP=[[[0],'#f2f2ef','Blanc neige',3],[[1],'#8b8e90','Gris roche',1],[[2],'#a07850','Brun terre',.5],[[3,4],'#3f8a3a','Vert végétation',1.5],
   [[5],'#1d4f9c','Bleu mer',4],[[6],'#1f1f1f','Noir bâtiments',4],[[7],'#7fd0e6','Bleu clair lagon',4],[[8],'#7a5230','Marron altitude',3]];
+// colour styles: one colour per group of GRP
+const PAL={lagon:null,ile:['#f4f4f1','#7c7f83','#a8946f','#79c14f','#bcdfea','#3b3b3b','#e3f2f6','#f4f4f1']};
+const grpCol=g=>(PAL[st.pal]||[])[g]||GRP[g][1];
 const FALL=[[1,8],[8,2,0],[8,3],[2],[3],[7,1],[1,8,2],[5],[2,1,3]];
 const grpOf=c=>GRP.findIndex(g=>g[0].includes(c));
 function shares(){const cnt=new Array(9).fill(0);let t=0;for(const c of G.cl)if(c!==255){cnt[c]++;t++}return cnt.map(v=>v/Math.max(1,t))}
@@ -615,7 +655,7 @@ function autoAssign(){
   const sh=shares(),gs=GRP.map(g=>g[0].reduce((a,c)=>a+sh[c],0));
   const present=GRP.map((_,i)=>i).filter(i=>gs[i]>.002),chosen=present.slice().sort((a,b)=>gs[b]*GRP[b][3]-gs[a]*GRP[a][3]).slice(0,st.nfil).sort((a,b)=>a-b);
   if(!chosen.length)return;
-  chosen.forEach((g,f)=>{st.fil[f]=GRP[g][1];st.fname[f]=GRP[g][2]});
+  chosen.forEach((g,f)=>{st.fil[f]=grpCol(g);st.fname[f]=st.pal==='ile'&&g===7?'Blanc sommets':GRP[g][2]});
   const big=chosen.reduce((a,b)=>gs[b]>gs[a]?b:a),slotOfCat=c=>{const g=grpOf(c),own=chosen.indexOf(g);if(own>=0)return own;
     for(const fc of FALL[c]){const k=chosen.indexOf(grpOf(fc));if(k>=0)return k}return chosen.indexOf(big)};
   st.cat=CATS.map((_,c)=>slotOfCat(c));
@@ -643,7 +683,7 @@ function autoBands(){
 }
 function bandsSorted(){const b=st.bands.slice(1).filter(x=>isFinite(x.a)&&x.a!==null).sort((a,b)=>a.a-b.a);return [st.bands[0],...b]}
 function bandLayers(){ // [{a,f,L,z}]
-  const lh=st.lh;return bandsSorted().slice(1).map(b=>{const z=st.base+(b.a-G.mn)*G.k;const L=Math.max(1,Math.ceil(z/lh-1e-6));return {...b,L,z:L*lh}})
+  const lh=st.lh;return bandsSorted().slice(1).map(b=>{const z=st.base+(b.a-G.mn)*G.k+(b.a>0?st.coast:0);const L=Math.max(1,Math.ceil(z/lh-1e-6));return {...b,L,z:L*lh}})
     .filter(b=>b.z>0&&b.z<G.hmax);
 }
 
@@ -740,8 +780,9 @@ function stats(){if(!G)return;
     $('fitB').onclick=()=>{st.size=Math.min(st.size,fitSize());$('size').value=st.size;$('sizeV').textContent=st.size+' mm';redraw();fit();save()}}
   else{fitN.className='note';fitN.textContent=`Tient sur le plateau (${nf(dW)} × ${nf(dD)} mm).`}
   if(dataMM>step*1.5)fitN.innerHTML+=`<br>Le relief source est plus grossier que la buse : réduisez la largeur du terrain ou rechargez le cadrage pour plus de détail.`;
+  $('dcN').textContent=st.dc==='0'?'':G.dcI&&-G.dcMax>G.dcI*.8?`Une ligne tous les ${nf(G.dcI)} m de profondeur (fonds jusqu’à ${nf(-G.dcMax)} m), gravée sur ${nf(Math.max(2*lh,0.4),1)} mm.`:'Pas de mer assez profonde dans ce cadre.';
   // altitude threshold in real metres → height on the model
-  if(st.altOn){const z=st.base+(st.alt-mn)*k;$('altN').textContent=`En mètres au-dessus du niveau de la mer, comme sur une carte (le terrain va de ${nf(mn)} à ${nf(mx)} m). ${nf(st.alt)} m correspond à ${nf(z,1)} mm de haut sur la maquette, couche ${nf(Math.ceil(z/lh))}.`}else $('altN').textContent='';
+  if(st.altOn){const z=st.base+(st.alt-mn)*k+st.coast;$('altN').textContent=`En mètres au-dessus du niveau de la mer, comme sur une carte (le terrain va de ${nf(mn)} à ${nf(mx)} m). ${nf(st.alt)} m correspond à ${nf(z,1)} mm de haut sur la maquette, couche ${nf(Math.ceil(z/lh))}.`}else $('altN').textContent='';
   $('bldN').textContent=T.mns?'Relief « avec bâtiments et arbres » : leur hauteur est déjà dans le relief.':st.bld>0
     ?`Hauteur réelle de chaque bâtiment (BD TOPO ou OpenStreetMap), à l’échelle de la maquette puis multipliée par ${nf(st.bld,1)} : un bâtiment de 10 m fait ${nf(Math.max(2*lh,10*k*st.bld),2)} mm (au moins deux couches). Murs et toit dans la couleur des bâtiments. ${G.nbc?'':'Aucun bâtiment dans ce cadre.'}`
     :'Bâtiments à plat : seule leur couleur apparaît.';
@@ -769,7 +810,7 @@ function legend(){
 }
 
 /* ---------- UI ---------- */
-const fmt={bldV:v=>+v?'réelle × '+nf(+v,1):'à plat (couleur seule)',sizeV:v=>v+' mm',exagV:v=>'×'+nf(v,1),baseV:v=>v+' mm',cropV:v=>v+' %',rotV:v=>v+'°',sunV:v=>v+'°',wkmV:v=>v+' km',skinV:v=>nf(v,1)+' mm',tolV:v=>nf(+v,2)+' mm',minAV:v=>(+v?nf(+v)+' mm²':'toutes'),floorV:v=>nf(+v,1)+' mm',reefTV:v=>v,altV:v=>nf(v)+' m',smoothV:v=>['aucun','léger','moyen','fort','très fort'][v]};
+const fmt={coastV:v=>+v?nf(+v,1)+' mm':'aucune',treeDV:v=>nf(+v,1)+' mm',bldV:v=>+v?'réelle × '+nf(+v,1):'à plat (couleur seule)',sizeV:v=>v+' mm',exagV:v=>'×'+nf(v,1),baseV:v=>v+' mm',cropV:v=>v+' %',rotV:v=>v+'°',sunV:v=>v+'°',wkmV:v=>v+' km',skinV:v=>nf(v,1)+' mm',tolV:v=>nf(+v,2)+' mm',minAV:v=>(+v?nf(+v)+' mm²':'toutes'),floorV:v=>nf(+v,1)+' mm',reefTV:v=>v,altV:v=>nf(v)+' m',smoothV:v=>['aucun','léger','moyen','fort','très fort'][v]};
 function dms(v,p,n){const a=Math.abs(v),d=Math.floor(a),m=Math.floor((a-d)*60),s=Math.round(((a-d)*60-m)*60);return `${d}°${String(m).padStart(2,'0')}′${String(s).padStart(2,'0')}″ ${v>=0?p:n}`}
 function setTerrain(t){
   T=t;st.crop=100*t.frame/t.w;
@@ -783,6 +824,11 @@ function setTerrain(t){
   $('ttl').textContent=t.name;$('sub').textContent=t.sub;st.bands=null;redraw();
   if(st.autoFil){autoAssign();redraw()}uiColors();
 }
+$('dc').value=st.dc;$('dc').onchange=()=>{st.dc=$('dc').value;redraw();save()};
+$('trees').checked=st.trees;$('treeBox').hidden=!st.trees;$('trees').onchange=()=>{st.trees=$('trees').checked;$('treeBox').hidden=!st.trees;redraw();save()};
+$('styIle').onclick=()=>{Object.assign(st,{pal:'ile',autoFil:true,trees:true,dc:'auto',coast:Math.max(st.coast,1),altOn:true,sea:'flat'});
+  $('pal').value='ile';$('autoF').checked=true;$('trees').checked=true;$('treeBox').hidden=false;$('dc').value='auto';$('coast').value=st.coast;$('coastV').textContent=fmt.coastV(st.coast);$('altOn').checked=true;
+  mark();redraw();autoAssign();uiColors();redraw();save()};
 $('ratio').onchange=()=>{st.ratio=+$('ratio').value;drawFrame();redraw();save()};
 $('shape').onclick=e=>{const b=e.target.closest('button');if(b){st.shape=b.dataset.v;mark();drawFrame();redraw();save()}};
 $('sea').onclick=e=>{const b=e.target.closest('button');if(b){st.sea=b.dataset.v;mark();st.bands=null;redraw();uiColors();save()}};
@@ -801,7 +847,7 @@ function mark(){
     :`Une seule buse, un filament à la fois : la couleur change par tranches d'altitude, avec une pause à la bonne couche pour changer de bobine.`;
   $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode!=='ams';$('kitBox').hidden=st.mode!=='kit';
 }
-for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor']){
+for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD']){
   const el=$(id);el.value=st[id];$(id+'V').textContent=fmt[id+'V'](st[id]);
   el.oninput=()=>{st[id]=+el.value;$(id+'V').textContent=fmt[id+'V'](el.value);if(id==='sun')light();
     else{clearTimeout(el.t);el.t=setTimeout(()=>{redraw();if((id==='reefT'||id==='alt')&&st.autoFil){autoAssign();if(id==='alt')st.bands=null;uiColors();redraw()}if(id==='size')fit();if(id==='rot')drawFrame()},id==='size'||id==='crop'?120:30)}save()}}
@@ -841,6 +887,7 @@ $('autoB').onclick=()=>{autoBands();uiColors();save()};
 $('copyC').onclick=async()=>{const t=Array.from($('chg').children).map(li=>li.textContent.replace(/couche/,' — couche')).join('\n');
   try{await navigator.clipboard.writeText(t);$('copyC').textContent='Copié'}catch(e){$('copyC').textContent='Copie refusée'}setTimeout(()=>$('copyC').textContent='Copier la liste',1500)};
 $('altOn').checked=st.altOn;$('altOn').onchange=()=>{st.altOn=$('altOn').checked;if(st.autoFil){redraw();autoAssign()}st.bands=null;uiColors();redraw();save()};
+$('pal').value=st.pal;$('pal').onchange=()=>{st.pal=$('pal').value;st.autoFil=true;$('autoF').checked=true;autoAssign();uiColors();redraw();save()};
 $('autoF').checked=st.autoFil;$('autoF').onchange=()=>{st.autoFil=$('autoF').checked;if(st.autoFil){autoAssign();uiColors();redraw()}save()};
 const manual=()=>{st.autoFil=false;$('autoF').checked=false};
 $('lay').checked=st.lay;$('lay').onchange=()=>{st.lay=$('lay').checked;redraw();save()};
@@ -920,9 +967,14 @@ async function loadHere(){
   let g=null,msg=[];
   try{
     if(ign){try{const r=await fetchIGN(la,lo,w,n,st.dem==='mns');g=r.g;msg.push(`Relief IGN RGE ALTI${st.dem==='mns'?' (avec bâtiments et arbres)':''}`);
-        if(r.bad){const a=await fetchTerrain(la,lo,w,n);for(let k=0;k<n*n;k++)if(!(g[k]>-500&&g[k]<9000))g[k]=a[k];msg.push(`mer et zones hors couverture IGN complétées par les données mondiales (${nf(r.bad/(n*n)*100)} %)`)}}
+        if(r.bad){const a=await fetchTerrain(la,lo,w,n);for(let k=0;k<n*n;k++)if(!(g[k]>-500&&g[k]<9000))g[k]=a[k];
+          msg.push(`zones hors couverture IGN complétées par les données mondiales (${nf(r.bad/(n*n)*100)} %)`)}}
       catch(e){msg.push('IGN indisponible, relief mondial utilisé')}}
     if(!g){g=await fetchTerrain(la,lo,w,n);if(!ign)msg.push('Relief Terrain Tiles (AWS)')}
+    // the sea is often at exactly 0 m: take depths from the world bathymetry (only stored at coarse zoom levels)
+    {let z0=0;for(const v of g)if(v>-0.05&&v<0.05)z0++;
+     if(z0>n*n*.01){try{bz.textContent='Chargement des profondeurs de la mer…';const b=await fetchTerrain(la,lo,w,n,10);let nd=0;
+       for(let k=0;k<n*n;k++)if(g[k]>-0.05&&g[k]<0.05&&b[k]<-0.5){g[k]=b[k];nd++}if(nd)msg.push('profondeurs de la mer : bathymétrie mondiale')}catch(e){}}}
   }catch(e){bz.classList.remove('on');net.className='note err';net.textContent='Impossible de télécharger les altitudes depuis cette page. Ouvrez la version locale du fichier dans votre navigateur, avec une connexion internet.';return}
   const c=coverRules(g,n,w),bh=new Float32Array(n*n);
   try{
