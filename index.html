@@ -798,9 +798,9 @@ function stats(){if(!G)return;
       (G.merged?`${nf(G.merged)} pièce${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'sont rendues':'est rendue'} à la couleur du socle. `:'')+
       `Les logements ont un fond à ${nf(fl,1)} mm ; chaque pièce est réduite de ${nf(st.tol,2)} mm sur ses bords pour entrer sans forcer.`}
   $('dlN').textContent=st.mode==='kit'
-    ?`3MF : un fichier par couleur (le socle, puis chaque couleur de pièces), chacun est une impression séparée. STL : de même, un fichier par couleur.`
+    ?`3MF : un ZIP contenant un fichier par couleur (le socle, puis chaque couleur de pièces), chacun est une impression séparée. STL : un ZIP avec un fichier par couleur.`
     :st.mode==='ams'
-    ?`3MF : un objet en plusieurs pièces, une par filament, déjà associées aux emplacements dans Bambu Studio et OrcaSlicer. STL : un fichier par filament, à importer ensemble et accepter « un seul objet en plusieurs pièces ».`
+    ?`3MF : un objet en plusieurs pièces, une par filament, déjà associées aux emplacements dans Bambu Studio et OrcaSlicer. STL : un ZIP avec un fichier par filament, à importer ensemble et accepter « un seul objet en plusieurs pièces ».`
     :`3MF : le relief avec les changements de filament (${bl.length}) enregistrés pour Bambu Studio et PrusaSlicer. STL : le relief seul, à compléter avec la liste ci-dessus.`;
 }
 function legend(){
@@ -1033,11 +1033,11 @@ function stlBytes(m){
 const CRC=new Uint32Array(256).map((_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c});
 function crc32(u){let c=~0;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);return ~c>>>0}
 async function deflate(u){if(!window.CompressionStream)return null;try{return new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){return null}}
-async function zip(files){ // [{name, data:Uint8Array | Uint8Array[]}]
+async function zip(files,type='model/3mf'){ // [{name, data:Uint8Array | Uint8Array[]}]
   const enc=new TextEncoder(),out=[],cen=[];let off=0;
   for(const f of files){const ch=Array.isArray(f.data)?f.data:[f.data],nm=enc.encode(f.name);
     let crc=~0,size=0;for(const u of ch){size+=u.length;for(let i=0;i<u.length;i++)crc=CRC[(crc^u[i])&255]^(crc>>>8)}crc=~crc>>>0;
-    let d=null;if(window.CompressionStream){try{d=new Uint8Array(await new Response(new Blob(ch).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){d=null}}
+    let d=null;if(!f.store&&window.CompressionStream){try{d=new Uint8Array(await new Response(new Blob(ch).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){d=null}}
     const meth=d?8:0,body=d?[d]:ch,dl2=d?d.length:size;
     const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(8,meth,true);
     h.setUint32(14,crc,true);h.setUint32(18,dl2,true);h.setUint32(22,size,true);h.setUint16(26,nm.length,true);
@@ -1047,7 +1047,7 @@ async function zip(files){ // [{name, data:Uint8Array | Uint8Array[]}]
     cen.push(new Uint8Array(c.buffer),nm);off+=30+nm.length+dl2}
   const cs=cen.reduce((a,b)=>a+b.length,0),e=new DataView(new ArrayBuffer(22));
   e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
-  return new Blob([...out,...cen,new Uint8Array(e.buffer)],{type:'model/3mf'});
+  return new Blob([...out,...cen,new Uint8Array(e.buffer)],{type});
 }
 // mesh XML written in chunks, so millions of triangles never build one giant string
 function meshXML(m,push){const {P,I}=m;let buf=[];const flush=()=>{if(buf.length){push(buf.join(''));buf=[]}};
@@ -1087,9 +1087,11 @@ async function saveFile(fn,blob){
 async function busy(msg,fn){$('busy').textContent=msg;$('busy').classList.add('on');await new Promise(r=>setTimeout(r,30));try{await fn()}finally{$('busy').classList.remove('on')}}
 $('d3mf').onclick=()=>busy('Préparation du 3MF…',async()=>{
   try{if(st.mode==='kit'){const all=parts(),jobs=[...new Set(all.map(p=>p.job))],base=`${slug($('t1').value||T.name)}-${st.size}mm`;let tot=0;
-      for(const j of jobs){const ps=all.filter(p=>p.job===j),{blob}=await make3MF(ps);tot+=blob.size;
-        await saveFile(`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,blob)}
-      $('dlN').className='note';$('dlN').textContent=`${jobs.length} fichiers 3MF enregistrés (${nf(tot/1048576,1)} Mo), un par impression.`;return}
+      // several files: one ZIP, because Safari (iPad, iPhone) keeps only the first of several downloads
+      const fl=[];for(const j of jobs){const ps=all.filter(p=>p.job===j),{blob}=await make3MF(ps);
+        fl.push({name:`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
+      const z=await zip(fl,'application/zip'),fn=`${base}-pieces-3mf.zip`;await saveFile(fn,z);
+      $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers 3MF, un par impression (${fl.map(f=>f.name.replace(base+'-','')).join(', ')}). Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`;return}
     const {blob,n}=await make3MF(),fn=`${slug($('t1').value||T.name)}-${st.size}mm.3mf`;await saveFile(fn,blob);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(blob.size/1048576,1)} Mo · ${n} pièce${n>1?'s':''}.`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
@@ -1097,8 +1099,11 @@ $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
   try{let ps=parts();const base=`${slug($('t1').value||T.name)}-${st.size}mm`;
     if(st.mode==='kit'){const g={};for(const p of ps)(g[p.job]=g[p.job]||[]).push(p);
       ps=Object.values(g).map(L=>({...L[0],name:L[0].job==='socle'?'Socle':L[0].name,m:joinMesh(L.map(p=>p.m))}))}
-    for(const p of ps){const fn=ps.length>1?`${base}-${st.mode==='kit'&&p.job==='socle'?'0':p.f+1}-${slug(p.name)}.stl`:`${base}.stl`;await saveFile(fn,new Blob([stlBytes(p.m)],{type:'model/stl'}))}
-    $('dlN').className='note';$('dlN').textContent=`${ps.length} fichier${ps.length>1?'s':''} STL enregistré${ps.length>1?'s':''}.`}
+    if(ps.length===1){await saveFile(`${base}.stl`,new Blob([stlBytes(ps[0].m)],{type:'model/stl'}));$('dlN').className='note';$('dlN').textContent=`${base}.stl enregistré.`;return}
+    // several colours: one ZIP holding one STL per colour
+    const fl=ps.map(p=>({name:`${base}-${st.mode==='kit'&&p.job==='socle'?'0':p.f+1}-${slug(p.name)}.stl`,data:stlBytes(p.m)}));
+    const z=await zip(fl,'application/zip'),fn=`${base}-stl.zip`;await saveFile(fn,z);
+    $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers STL, un par couleur. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
 
 /* start */
