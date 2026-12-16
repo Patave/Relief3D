@@ -215,7 +215,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
           <label for="minA">Pièce la plus petite <span class="val" id="minAV"></span></label>
           <input type="range" id="minA" min="0" max="100" step="2" value="10">
           <label for="small">Zones plus petites que ça</label>
-          <select id="small"><option value="grow">Agrandies jusqu’à cette taille (gardent leur couleur)</option><option value="drop">Rendues à la couleur du socle</option></select>
+          <select id="small"><option value="grow">Agrandies jusqu’à cette taille (gardent leur couleur)</option><option value="drop">Fondues dans la couleur qui les entoure</option></select>
           <label for="floor">Fond des logements <span class="val" id="floorV"></span></label>
           <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2">
           <p class="note" id="kitN"></p>
@@ -563,7 +563,14 @@ function cellFil(cl,N,step){
         for(const k of fr){for(const k2 of nb(k)){if(cnt>=minC)break;if(cf[k2]<0||cf[k2]===c.f||taken[k2])continue;if(lab[k2]>=0&&small[lab[k2]])continue;cf[k2]=c.f;taken[k2]=1;nx.push(k2);cnt++}}
         fr=nx}if(cnt>c.cells.length)grown++});
     cs=comps()}
-  for(const c of cs){if(c.cells.length<minC){for(const k of c.cells)cf[k]=st.filS;merged++}else pieces[c.f]=(pieces[c.f]||0)+1}
+  // still too small: take the colour that surrounds them (a speck on a summit stays like the summit, not sea blue)
+  cs.sort((a,b)=>a.cells.length-b.cells.length);
+  for(const c of cs){if(c.cells.length>=minC){pieces[c.f]=(pieces[c.f]||0)+1;continue}
+    const cnt=new Map(),own=new Set(c.cells);for(const k of c.cells)for(const k2 of nb(k)){const g=cf[k2];if(g>=0&&!own.has(k2)&&g!==c.f)cnt.set(g,(cnt.get(g)||0)+1)}
+    let best=st.filS,bn=0;for(const [g,n] of cnt)if(n>bn){bn=n;best=g}
+    for(const k of c.cells)cf[k]=best;merged++}
+  // pieces count again: a speck can have joined a neighbouring piece
+  if(merged){for(const f in pieces)delete pieces[f];for(const c of comps())if(c.cells.length>=minC)pieces[c.f]=(pieces[c.f]||0)+1}
   return {cf,pieces,merged,grown};
 }
 // growable typed arrays
@@ -811,7 +818,7 @@ function stats(){if(!G)return;
   $('mergeN').textContent=st.mode!=='mono'&&st.autoFil&&st.dropped&&st.dropped.length?`Pas assez de filaments : ${st.dropped.join(', ')}. Ajoutez un filament pour séparer ces couleurs.`:(st.mode==='mono'?'Sans système multicolore, les bâtiments et les hauts-fonds ne peuvent pas avoir leur propre couleur : seules les tranches d\u2019altitude changent de filament (lagon en bleu clair seulement avec les fonds marins).':'');
   if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),pc=Object.entries(G.pieces).map(([f,n])=>`${n} ${st.fname[f].toLowerCase()}`);
     $('kitN').textContent=`À imprimer : le socle (${st.fname[st.filS].toLowerCase()}) puis ${pc.length?pc.join(', '):'aucune pièce'} pièce${Object.values(G.pieces).reduce((a,b)=>a+b,0)>1?'s':''}. `+
-      (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm² (de 1,5 mm au plus) pour rester visible${G.grown>1?'s':''}. `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'sont rendues':'est rendue'} à la couleur du socle. `:'')+
+      (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm² (de 1,5 mm au plus) pour rester visible${G.grown>1?'s':''}. `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'prennent':'prend'} la couleur qui l’entoure. `:'')+
       `Les logements ont un fond à ${nf(fl,1)} mm. Entre deux couleurs, il reste un espace de ${nf(st.tol,2)} mm (chaque côté recule de ${nf(st.tol/2,2)} mm), partout pareil : socle et pièces, pièces entre elles. Bords extérieurs de la maquette non réduits.`}
   $('dlN').textContent=st.mode==='kit'
     ?`3MF : un ZIP contenant un fichier par couleur (le socle, puis chaque couleur de pièces), chacun est une impression séparée. STL : un ZIP avec un fichier par couleur.`
@@ -1138,6 +1145,7 @@ $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers STL, un par couleur. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
 
+window.relief={get G(){return G},get T(){return T},get st(){return st}}; // lecture seule, pour les tests
 /* start */
 const p0=PRN.find(x=>x.id===st.prn);if(p0&&!p0.ms&&st.mode==='ams')st.mode='kit';
 $('lat').value=st.lat;$('lon').value=st.lon;$('wkmN').value=st.wkm;$('wkm').value=Math.min(60,st.wkm);
