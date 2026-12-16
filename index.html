@@ -210,14 +210,18 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div id="skinBox"><label for="skin">Épaisseur de la peau colorée <span class="val" id="skinV"></span></label>
         <input type="range" id="skin" min="0.4" max="3" step="0.2" value="1.2"></div>
         <div id="kitBox">
+          <label for="kitT">Assemblage</label>
+          <select id="kitT"><option value="plates">Plaques empilées : chaque couleur sur sa plaque (recommandé)</option><option value="pockets">Pièces séparées posées dans des logements</option></select>
+          <div id="tpBox"><label for="tp">Épaisseur de chaque plaque <span class="val" id="tpV"></span></label>
+          <input type="range" id="tp" min="0.6" max="3" step="0.2" value="1.2"></div>
           <label for="tol">Jeu entre deux pièces <span class="val" id="tolV"></span></label>
           <input type="range" id="tol" min="0.1" max="0.5" step="0.05" value="0.2">
           <label for="minA">Pièce la plus petite <span class="val" id="minAV"></span></label>
           <input type="range" id="minA" min="0" max="100" step="2" value="10">
           <label for="small">Zones plus petites que ça</label>
           <select id="small"><option value="grow">Agrandies jusqu’à cette taille (gardent leur couleur)</option><option value="drop">Fondues dans la couleur qui les entoure</option></select>
-          <label for="floor">Fond des logements <span class="val" id="floorV"></span></label>
-          <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2">
+          <div id="floorBox"><label for="floor">Fond des logements <span class="val" id="floorV"></span></label>
+          <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2"></div>
           <p class="note" id="kitN"></p>
           <button class="sm" id="dtest">Télécharger un essai d’assemblage (carré de 40 mm)</button>
           <p class="note">Avant de tout imprimer : un morceau de 40 × 40 mm de votre maquette, à l’endroit où il y a le plus de couleurs, avec le même jeu. Imprimez-le avec les mêmes filaments et réglages, puis ajustez le jeu.</p>
@@ -309,7 +313,7 @@ const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forê
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
   prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
-  cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
+  cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',kitT:'plates',tp:1.2,smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
 function save(){try{localStorage.setItem('relief3d-v9',JSON.stringify(st))}catch(e){}}
@@ -578,6 +582,37 @@ function FBuf(){let a=new Float32Array(1<<16),n=0;return {push3(x,y,z){if(n+3>a.
 function IBuf(){let a=new Uint32Array(1<<16),n=0;return {push(...v){if(n+v.length>a.length){const b=new Uint32Array(a.length*2);b.set(a);a=b}for(const x of v)a[n++]=x},get n(){return n},trunc(m){n=m},out(){return a.slice(0,n)}}}
 // watertight solid made of grid cells: mask(cell) → in; top/bottom z per vertex.
 // opt.flatBottom: the bottom (z=0) is triangulated from its outline only, far fewer triangles.
+// earcut drops outline points that lie on a straight edge; the walls still use them, so put them back:
+// the triangle on the long edge is split into a fan through the skipped points (they are collinear, so the fan is exact)
+// connected areas (sides touching) of a mask
+function labels4(mask,N){const L=new Int32Array(N*N).fill(-1),q=new Int32Array(N*N);let n=0;
+  for(let s0=0;s0<N*N;s0++){if(L[s0]>=0||!mask(s0))continue;let h=0,t=0;q[t++]=s0;L[s0]=n;
+    while(h<t){const k=q[h++],i=k%N;for(const k2 of [i>0?k-1:-1,i<N-1?k+1:-1,k-N,k+N])if(k2>=0&&k2<N*N&&L[k2]<0&&mask(k2)){L[k2]=n;q[t++]=k2}}n++}
+  return L}
+function reinsert(tr,starts,xy){
+  const T=[],key=(a,b)=>a<b?a*4194304+b:b*4194304+a,E=new Map(),adj=new Map(),used=new Set(tr);
+  const link=(a,b)=>{(adj.get(a)||adj.set(a,new Set()).get(a)).add(b);(adj.get(b)||adj.set(b,new Set()).get(b)).add(a)};
+  const add=x=>{T.push(x);const t=T.length-1;for(let e=0;e<3;e++){E.set(key(x[e],x[(e+1)%3]),t);link(x[e],x[(e+1)%3])}};
+  for(let k=0;k<tr.length;k+=3)add([tr[k],tr[k+1],tr[k+2]]);
+  const X=v=>xy[2*v],Y=v=>xy[2*v+1];
+  // split the triangle on edge (a,x) into a fan through pts (ordered from a to x, all on that edge)
+  const split=(a,x,pts)=>{const t=E.get(key(a,x)),tri=t===undefined?null:T[t];if(!tri||!tri.includes(a)||!tri.includes(x))return false;
+    const e=tri.findIndex((v,i)=>(v===a&&tri[(i+1)%3]===x)||(v===x&&tri[(i+1)%3]===a)),w=tri[(e+2)%3],seq=tri[e]===a?[a,...pts,x]:[x,...pts.slice().reverse(),a];
+    T[t]=null;adj.get(a).delete(x);adj.get(x).delete(a);for(let i=0;i+1<seq.length;i++)add([seq[i],seq[i+1],w]);return true};
+  for(let r=0;r+1<starts.length;r++){const s0=starts[r],n=starts[r+1]-s0;if(n<3)continue;
+    let f=-1;for(let k=0;k<n;k++)if(used.has(s0+k)){f=k;break}if(f<0)return tr;
+    for(let c=0;c<n;){const a=s0+(f+c)%n;const run=[];let k=c+1;while(k<=n&&!used.has(s0+(f+k)%n)){run.push(s0+(f+k)%n);k++}
+      const b=s0+(f+k)%n;
+      if(run.length){ // walk along the straight edge from a towards b, through whatever vertices already sit on it
+        let cur=a,rest=run,guard=0;const dx=X(b)-X(a),dy=Y(b)-Y(a),L=Math.hypot(dx,dy),d=p=>((X(p)-X(a))*dx+(Y(p)-Y(a))*dy)/L;
+        while(rest.length&&guard++<1e5){let x=-1,bd=1e9;
+          for(const v of adj.get(cur)||[]){const cr=(X(v)-X(cur))*dy-(Y(v)-Y(cur))*dx;if(Math.abs(cr)>1e-6*L)continue;const dv=d(v)-d(cur);if(dv>1e-9&&dv<bd){bd=dv;x=v}}
+          if(x<0)return tr;
+          const pts=[];while(rest.length&&d(rest[0])<d(x)-1e-9)pts.push(rest.shift());
+          if(pts.length&&!split(cur,x,pts))return tr;cur=x;if(x===b)break}}
+      c=k}}
+  const o=[];for(const x of T)if(x)o.push(x[0],x[1],x[2]);return o;
+}
 function solid(mask,top,bot,opt={}){
   const {N,V,half,step}=G,P=FBuf(),I=IBuf(),maps=[0,1,2,3].map(()=>new Int32Array(V*V).fill(-1));
   const inn=(i,j)=>i>=0&&j>=0&&i<N&&j<N&&mask(j*N+i);
@@ -594,17 +629,19 @@ function solid(mask,top,bot,opt={}){
           if(bd(nw,sw))sy+=nw===1?1:-1;if(bd(ne,se))sy+=ne===1?1:-1}
         dx=Math.sign(sx)*tol;dy=Math.sign(sy)*tol}
       P.push3(-half+vi*step+dx,half-vj*step+dy,b?bot(v):top(v))}return m[v]};
-  const flat=opt.flatBottom&&window.earcut,edges=new Map();
+  const flat=opt.flatBottom&&window.earcut,edges=new Map(),flatT=opt.flatTop&&window.earcut,tedges=new Map(),ecell=new Map();
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){if(!mask(j*N+i))continue;
     const a=j*V+i,b=a+1,c=a+V,d=c+1,t=v=>vx(v,i,j,0),u=v=>vx(v,i,j,1);
-    const wall=(p,q)=>{const up=u(p),uq=u(q);I.push(up,uq,t(q),up,t(q),t(p));if(flat)edges.set(up,uq)};
-    if(opt.top!==false)I.push(t(c),t(d),t(b),t(c),t(b),t(a));
+    const wall=(p,q)=>{const up=u(p),uq=u(q),tq=t(q),tp=t(p),ci=j*N+i;I.push(up,uq,tq,up,tq,tp);if(flat){edges.set(up,uq);ecell.set(up,ci)}if(flatT){tedges.set(tq,tp);ecell.set(tq,ci)}};
+    if(opt.top!==false&&!flatT)I.push(t(c),t(d),t(b),t(c),t(b),t(a));
     if(opt.bottom!==false&&!flat)I.push(u(c),u(b),u(d),u(c),u(a),u(b));
     if(opt.walls!==false){
       if(!inn(i-1,j))wall(a,c);if(!inn(i,j+1))wall(c,d);if(!inn(i+1,j))wall(d,b);if(!inn(i,j-1))wall(b,a)}}
   let Pa=P.out();
-  if(flat){ // trace the outline loop(s) and triangulate
-    const i0=I.n;let fail=false;
+  if(opt.loopsOnly){const out=[],seen=new Set();for(const s0 of edges.keys()){if(seen.has(s0))continue;const L=[];let v=s0;while(v!==undefined&&!seen.has(v)){seen.add(v);L.push(Pa[3*v],Pa[3*v+1]);v=edges.get(v)}out.push(L)}return out}
+  // flat cap (bottom, or a flat top) triangulated from its outline loops; down: normal facing down
+  let comp=null;
+  const cap=(edges,down)=>{let fail=false;const badC=new Set();
     const loops=[],seen=new Set();
     for(const s0 of edges.keys()){if(seen.has(s0))continue;const L=[];let v=s0;while(v!==undefined&&!seen.has(v)){seen.add(v);L.push(v);v=edges.get(v)}loops.push(L)}
     loops.sort((x,y)=>y.length-x.length);
@@ -622,22 +659,84 @@ function solid(mask,top,bot,opt={}){
       if(best)best.h.push(h.L)}
     const tri=(ring,hs)=>{const ids=[...ring],xy=[],hi=[];for(const v of ring)xy.push(Pa[3*v],Pa[3*v+1]);
       for(const h of hs){hi.push(ids.length);for(const v of h){ids.push(v);xy.push(Pa[3*v],Pa[3*v+1])}}
-      const tr=earcut(xy,hi);if(tr.length/3!==ids.length+2*hs.length-2)fail=true;
+      const tr=reinsert(earcut(xy,hi),[0,...hi,ids.length],xy);if(tr.length/3!==ids.length+2*hs.length-2)return false;
       for(let k=0;k<tr.length;k+=3){let A=ids[tr[k]],B=ids[tr[k+1]],C=ids[tr[k+2]];
         const cz=(Pa[3*B]-Pa[3*A])*(Pa[3*C+1]-Pa[3*A+1])-(Pa[3*B+1]-Pa[3*A+1])*(Pa[3*C]-Pa[3*A]);
-        if(cz>0)[B,C]=[C,B];I.push(A,B,C)}};
-    for(const o of outs)tri(o.L,o.h)}
-    if(fail){ // earcut gave up on an outline: fall back to one bottom square per cell
-      I.trunc(i0);for(let j=0;j<N;j++)for(let i=0;i<N;i++){if(!mask(j*N+i))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,u=v=>vx(v,i,j,1);I.push(u(c),u(b),u(d),u(c),u(a),u(b))}
-      Pa=P.out()}
-  }
+        if(down?cz>0:cz<0)[B,C]=[C,B];I.push(A,B,C)}return true};
+    for(const o of outs){const i0=I.n;if(!tri(o.L,o.h)){I.trunc(i0);fail=true;
+      if(!comp)comp=labels4(mask,N);badC.add(comp[ecell.get(o.L[0])])}}}
+    return fail?badC:null};
+  // an outline earcut could not handle: that piece only gets one square per cell
+  const bb=flat&&cap(edges,true);
+  if(bb){for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(!mask(q)||!bb.has(comp[q]))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,u=v=>vx(v,i,j,1);I.push(u(c),u(b),u(d),u(c),u(a),u(b))}
+    Pa=P.out()}
+  const tb=flatT&&cap(tedges,false);
+  if(tb){for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(!mask(q)||!tb.has(comp[q]))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,t=v=>vx(v,i,j,0);I.push(t(c),t(d),t(b),t(c),t(b),t(a))}
+    Pa=P.out()}
   return {P:Pa,I:I.out()};
+}
+// stacked plates: one plate per colour, bottom to top by increasing area: the largest colour on top, where it has no plate of its own to hold it
+function plateOrder(cf){const a=new Map();for(let k=0;k<cf.length;k++){const f=cf[k];if(f>=0)a.set(f,(a.get(f)||0)+1)}
+  return [...a.keys()].sort((x,y)=>a.get(x)-a.get(y))}
+function plateTh(n){return Math.max(0.4,Math.min(st.tp,(st.base-0.2)/Math.max(1,n)))}
+// T-junctions: a triangle side lying on a horizontal or vertical line that passes through other outline points
+// is cut at those points (fan from the opposite corner), until no side carries a point
+function fixT(tr,xy){
+  const n=xy.length/2,R=v=>Math.round(v*1e4),byY=new Map(),byX=new Map();
+  for(let k=0;k<n;k++){const y=R(xy[2*k+1]),x=R(xy[2*k]);(byY.get(y)||byY.set(y,[]).get(y)).push(k);(byX.get(x)||byX.set(x,[]).get(x)).push(k)}
+  const on=(a,b)=>{const ya=R(xy[2*a+1]),yb=R(xy[2*b+1]),xa=R(xy[2*a]),xb=R(xy[2*b]);let L=null,c=0;
+    if(ya===yb){L=byY.get(ya);c=0}else if(xa===xb){L=byX.get(xa);c=1}else return null;
+    const lo=Math.min(xy[2*a+c],xy[2*b+c]),hi=Math.max(xy[2*a+c],xy[2*b+c]),o=[];
+    for(const k of L){const v=xy[2*k+c];if(v>lo+1e-6&&v<hi-1e-6)o.push(k)}
+    if(!o.length)return null;o.sort((p,q)=>(xy[2*p+c]-xy[2*a+c])/(xy[2*b+c]-xy[2*a+c])-(xy[2*q+c]-xy[2*a+c])/(xy[2*b+c]-xy[2*a+c]));return o};
+  const out=[],q=[];for(let k=0;k<tr.length;k+=3)q.push([tr[k],tr[k+1],tr[k+2]]);let guard=0;
+  while(q.length&&guard++<5e6){const t=q.pop();let done=false;
+    for(let e=0;e<3&&!done;e++){const a=t[e],b=t[(e+1)%3],w=t[(e+2)%3],m=on(a,b);if(!m)continue;
+      const seq=[a,...m,b];for(let i=0;i+1<seq.length;i++)q.push([seq[i],seq[i+1],w]);done=true}
+    if(!done)out.push(t[0],t[1],t[2])}
+  return out}
+// a flat plate as an extruded polygon: straight edges are kept as single segments, so it stays light
+function plateSolid(mask,z0,z1,shrink){
+  const raw=solid(mask,()=>z1,()=>z0,{flatBottom:true,shrink,loopsOnly:true});if(!window.earcut||!raw||!raw.length)return null;
+  const simp=L=>{const n=L.length/2,o=[];for(let k=0;k<n;k++){const p=(k+n-1)%n,q=(k+1)%n,ax=L[2*k]-L[2*p],ay=L[2*k+1]-L[2*p+1],bx=L[2*q]-L[2*k],by=L[2*q+1]-L[2*k+1];
+    if(Math.abs(ax*by-ay*bx)>1e-7&&(Math.abs(ax)+Math.abs(ay))>1e-6)o.push(L[2*k],L[2*k+1])}return o};
+  const ar=L=>{let a=0;const n=L.length/2;for(let k=0;k<n;k++){const q=(k+1)%n;a+=L[2*k]*L[2*q+1]-L[2*q]*L[2*k+1]}return a/2};
+  const loops=raw.map(simp).filter(L=>L.length>=6).sort((a,b)=>Math.abs(ar(b))-Math.abs(ar(a)));if(!loops.length)return null;
+  const sg=Math.sign(ar(loops[0])),outs=[],holes=[];
+  for(const L of loops){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(let k=0;k<L.length;k+=2){x0=Math.min(x0,L[k]);x1=Math.max(x1,L[k]);y0=Math.min(y0,L[k+1]);y1=Math.max(y1,L[k+1])}
+    (Math.sign(ar(L))===sg?outs:holes).push({L,a:Math.abs(ar(L)),b:[x0,y0,x1,y1],h:[]})}
+  const pip=(L,x,y)=>{let c=false;const n=L.length/2;for(let k=0,m=n-1;k<n;m=k++){const xi=L[2*k],yi=L[2*k+1],xj=L[2*m],yj=L[2*m+1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c}return c};
+  for(const h of holes){const x=h.L[0]+1e-4,y=h.L[1]+1.4e-4;let best=null;
+    for(const o of outs){const b=o.b;if(x<b[0]||x>b[2]||y<b[1]||y>b[3]||(best&&o.a>=best.a))continue;if(pip(o.L,x,y))best=o}if(best)best.h.push(h.L)}
+  const P=[],I=[];
+  for(const o of outs){const rings=[o.L,...o.h],xy=[],hi=[],base=P.length/3;
+    for(const R of rings){if(xy.length)hi.push(xy.length/2);for(const v of R)xy.push(v)}
+    const n=xy.length/2,tr=fixT(earcut(xy,hi),xy);if(new Set(tr).size!==n)return null;
+    for(let k=0;k<n;k++)P.push(xy[2*k],xy[2*k+1],z0,xy[2*k],xy[2*k+1],z1);
+    const B=k=>base+2*k,Tp=k=>base+2*k+1;
+    for(let k=0;k<tr.length;k+=3){let a=tr[k],b=tr[k+1],c=tr[k+2];const cz=(xy[2*b]-xy[2*a])*(xy[2*c+1]-xy[2*a+1])-(xy[2*b+1]-xy[2*a+1])*(xy[2*c]-xy[2*a]);
+      if(cz>0)[b,c]=[c,b];I.push(B(a),B(b),B(c),Tp(a),Tp(c),Tp(b))}
+    let st0=0;for(const R of rings){const m=R.length/2;for(let k=0;k<m;k++){const p=st0+k,q=st0+(k+1)%m;I.push(B(p),B(q),Tp(q),B(p),Tp(q),Tp(p))}st0+=m}}
+  // closed check: every edge used once in each direction, otherwise fall back to the grid plate
+  const E=new Map(),K=4194304*4;for(let t=0;t<I.length;t+=3)for(let e=0;e<3;e++){const a=I[t+e],b=I[t+(e+1)%3],k=a*K+b;if(E.has(k))return null;E.set(k,1)}
+  for(const k of E.keys()){const a=Math.floor(k/K),b=k-a*K;if(!E.has(b*K+a))return null}
+  return {P:new Float32Array(P),I:new Uint32Array(I)};
 }
 function parts(){
   const {H,cl}=G,inside=k=>cl[k]!==255;
   const {bc,bv}=G,isB=k=>bc[k]>0,top=v=>H[v]+bv[v];
   if(st.mode==='mono'){const f0=bandsSorted()[0].f,out=[{name:'Relief',f:f0,m:solid(inside,v=>H[v],()=>0,{flatBottom:true})}];
     if(G.nbc)out.push({name:'Bâtiments',f:f0,m:solid(isB,top,v=>H[v]-0.4)});return out}
+  if(st.mode==='kit'&&st.kitT==='plates'){const cut=G.clip||(()=>true),cf=G.clip?G.cf.map((v,k)=>cut(k)?v:-1):G.cf,g2=st.tol/2,out=[];
+    // each colour: a full plate (with holes where the colours below pass through) carrying its own columns up to the surface
+    const ord=plateOrder(cf),tp=plateTh(ord.length),below=new Set();
+    ord.forEach((f,n)=>{const z0=n*tp,z1=z0+tp,job='p'+n,nm=st.fname[f]||('Filament '+(f+1));
+      const pm=k=>cf[k]>=0&&!below.has(cf[k]),plate=plateSolid(pm,z0,z1,g2)||solid(pm,()=>z1,()=>z0,{flatBottom:true,flatTop:true,shrink:g2});
+      const col=solid(k=>cf[k]===f,v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),()=>z1-0.3,{flatBottom:true,shrink:g2});
+      if(plate.I.length)out.push({name:nm+' (plaque)',f,m:plate,job,order:n});if(col.I.length)out.push({name:nm,f,m:col,job,order:n});
+      if(G.nbc&&f!==st.cat[6]){const sb=solid(k=>isB(k)&&cf[k]===f,top,v=>H[v]-0.3,{shrink:g2,keep:k=>cf[k]===f});if(sb.I.length)out.push({name:nm+' (bâtiments)',f,m:sb,job,order:n})}
+      below.add(f)});
+    return out}
   if(st.mode==='kit'){const cf0=G.cf,cut=G.clip||(()=>true),cf=G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0,fl=Math.min(st.floor,st.base-0.6),out=[],g2=st.tol/2;
     // every boundary between two colours gets the full gap: each side moves back by half of it
     // socle: a floor plate plus the socle-colour areas at full height (overlapping by 0.3 mm, merged by the slicer)
@@ -816,12 +915,16 @@ function stats(){if(!G)return;
   $('chg').innerHTML=[`<li><span><span class="dot" style="background:${esc(st.fil[bandsSorted()[0].f])}"></span>Départ : ${esc(st.fname[bandsSorted()[0].f])}</span><span>couche 1</span></li>`]
     .concat(bl.map(b=>`<li><span><span class="dot" style="background:${esc(st.fil[b.f])}"></span>${esc(st.fname[b.f])} dès ${nf(b.a)} m</span><span>couche ${b.L+1} · Z ${nf(b.z+lh,2)} mm</span></li>`)).join('');
   $('mergeN').textContent=st.mode!=='mono'&&st.autoFil&&st.dropped&&st.dropped.length?`Pas assez de filaments : ${st.dropped.join(', ')}. Ajoutez un filament pour séparer ces couleurs.`:(st.mode==='mono'?'Sans système multicolore, les bâtiments et les hauts-fonds ne peuvent pas avoir leur propre couleur : seules les tranches d\u2019altitude changent de filament (lagon en bleu clair seulement avec les fonds marins).':'');
-  if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),pc=Object.entries(G.pieces).map(([f,n])=>`${n} ${st.fname[f].toLowerCase()}`);
+  if(st.mode==='kit'&&st.kitT==='plates'){const ord=plateOrder(G.cf),tp=plateTh(ord.length);
+    $('kitN').textContent=`À imprimer : ${ord.length} plaques de ${nf(tp,1)} mm, chacune avec toutes les zones de sa couleur debout dessus, sans aucune petite pièce séparée. Ordre d’empilage, du dessous vers le dessus : ${ord.map((f,n)=>`${n+1}. ${st.fname[f].toLowerCase()}`).join(', ')}. Chaque plaque descend par-dessus la précédente : ses trous laissent passer les couleurs du dessous. `+
+      (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm². `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} fondue${G.merged>1?'s':''} dans la couleur voisine. `:'')+
+      `Jeu de ${nf(st.tol,2)} mm entre deux couleurs. Les ${nf(ord.length*tp,1)} mm du bas montrent les plaques en couches de couleur sur les côtés : un cadre les cache.`+(tp<st.tp-0.05?` Socle trop fin pour ${ord.length} plaques de ${nf(st.tp,1)} mm : plaques ramenées à ${nf(tp,1)} mm ; épaississez le socle pour les garder.`:'')}
+  else if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),pc=Object.entries(G.pieces).map(([f,n])=>`${n} ${st.fname[f].toLowerCase()}`);
     $('kitN').textContent=`À imprimer : le socle (${st.fname[st.filS].toLowerCase()}) puis ${pc.length?pc.join(', '):'aucune pièce'} pièce${Object.values(G.pieces).reduce((a,b)=>a+b,0)>1?'s':''}. `+
       (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm² (de 1,5 mm au plus) pour rester visible${G.grown>1?'s':''}. `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'prennent':'prend'} la couleur qui l’entoure. `:'')+
       `Les logements ont un fond à ${nf(fl,1)} mm. Entre deux couleurs, il reste un espace de ${nf(st.tol,2)} mm (chaque côté recule de ${nf(st.tol/2,2)} mm), partout pareil : socle et pièces, pièces entre elles. Bords extérieurs de la maquette non réduits.`}
   $('dlN').textContent=st.mode==='kit'
-    ?`3MF : un ZIP contenant un fichier par couleur (le socle, puis chaque couleur de pièces), chacun est une impression séparée. STL : un ZIP avec un fichier par couleur.`
+    ?(st.kitT==='plates'?`3MF : un ZIP avec un fichier par plaque, numérotés dans l’ordre d’empilage (plaque-1 = dessous). Chacun est une impression, plaque à plat sur le plateau, sans support. STL : un ZIP avec un fichier par plaque.`:`3MF : un ZIP contenant un fichier par couleur (le socle, puis chaque couleur de pièces), chacun est une impression séparée. STL : un ZIP avec un fichier par couleur.`)
     :st.mode==='ams'
     ?`3MF : un objet en plusieurs pièces, une par filament, déjà associées aux emplacements dans Bambu Studio et OrcaSlicer. STL : un ZIP avec un fichier par filament, à importer ensemble et accepter « un seul objet en plusieurs pièces ».`
     :`3MF : le relief avec les changements de filament (${bl.length}) enregistrés pour Bambu Studio et PrusaSlicer. STL : le relief seul, à compléter avec la liste ci-dessus.`;
@@ -833,7 +936,7 @@ function legend(){
 }
 
 /* ---------- UI ---------- */
-const fmt={coastV:v=>+v?nf(+v,1)+' mm':'aucune',treeDV:v=>nf(+v,1)+' mm',bldV:v=>+v?'réelle × '+nf(+v,1):'à plat (couleur seule)',sizeV:v=>v+' mm',exagV:v=>'×'+nf(v,1),baseV:v=>v+' mm',cropV:v=>v+' %',rotV:v=>v+'°',sunV:v=>v+'°',wkmV:v=>v+' km',skinV:v=>nf(v,1)+' mm',tolV:v=>nf(+v,2)+' mm',minAV:v=>(+v?nf(+v)+' mm²':'toutes'),floorV:v=>nf(+v,1)+' mm',reefTV:v=>v,altV:v=>nf(v)+' m',smoothV:v=>['aucun','léger','moyen','fort','très fort'][v]};
+const fmt={tpV:v=>nf(+v,1)+' mm',coastV:v=>+v?nf(+v,1)+' mm':'aucune',treeDV:v=>nf(+v,1)+' mm',bldV:v=>+v?'réelle × '+nf(+v,1):'à plat (couleur seule)',sizeV:v=>v+' mm',exagV:v=>'×'+nf(v,1),baseV:v=>v+' mm',cropV:v=>v+' %',rotV:v=>v+'°',sunV:v=>v+'°',wkmV:v=>v+' km',skinV:v=>nf(v,1)+' mm',tolV:v=>nf(+v,2)+' mm',minAV:v=>(+v?nf(+v)+' mm²':'toutes'),floorV:v=>nf(+v,1)+' mm',reefTV:v=>v,altV:v=>nf(v)+' m',smoothV:v=>['aucun','léger','moyen','fort','très fort'][v]};
 function dms(v,p,n){const a=Math.abs(v),d=Math.floor(a),m=Math.floor((a-d)*60),s=Math.round(((a-d)*60-m)*60);return `${d}°${String(m).padStart(2,'0')}′${String(s).padStart(2,'0')}″ ${v>=0?p:n}`}
 function setTerrain(t){
   T=t;st.crop=100*t.frame/t.w;
@@ -847,6 +950,8 @@ function setTerrain(t){
   $('ttl').textContent=t.name;$('sub').textContent=t.sub;st.bands=null;redraw();
   if(st.autoFil){autoAssign();redraw()}uiColors();
 }
+$('kitT').value=st.kitT;const kitUI=()=>{$('tpBox').hidden=st.kitT!=='plates';$('floorBox').hidden=st.kitT==='plates'};kitUI();
+$('kitT').onchange=()=>{st.kitT=$('kitT').value;kitUI();redraw();save()};
 $('small').value=st.small;$('small').onchange=()=>{st.small=$('small').value;redraw();save()};
 $('dc').value=st.dc;$('dc').onchange=()=>{st.dc=$('dc').value;redraw();save()};
 $('trees').checked=st.trees;$('treeBox').hidden=!st.trees;$('trees').onchange=()=>{st.trees=$('trees').checked;$('treeBox').hidden=!st.trees;redraw();save()};
@@ -871,7 +976,7 @@ function mark(){
     :`Une seule buse, un filament à la fois : la couleur change par tranches d'altitude, avec une pause à la bonne couche pour changer de bobine.`;
   $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode!=='ams';$('kitBox').hidden=st.mode!=='kit';
 }
-for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD']){
+for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD','tp']){
   const el=$(id);el.value=st[id];$(id+'V').textContent=fmt[id+'V'](st[id]);
   el.oninput=()=>{st[id]=+el.value;$(id+'V').textContent=fmt[id+'V'](el.value);if(id==='sun')light();
     else{clearTimeout(el.t);el.t=setTimeout(()=>{redraw();if((id==='reefT'||id==='alt')&&st.autoFil){autoAssign();if(id==='alt')st.bands=null;uiColors();redraw()}if(id==='size')fit();if(id==='rot')drawFrame()},id==='size'||id==='crop'?120:30)}save()}}
@@ -1101,6 +1206,8 @@ async function make3MF(ps){
     files.push({name:'Metadata/custom_gcode_per_layer.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_layer><plate><plate_info id="1"/>${bl.map(b=>`<layer top_z="${(b.z+lh).toFixed(2)}" type="0" extruder="1" color="${st.fil[b.f].toUpperCase()}" extra="" gcode="M600"/>`).join('')}<mode value="SingleExtruder"/></plate></custom_gcodes_per_layer>`)})}
   return {blob:await zip(files),n:ps.length};
 }
+// file name of one print: plates are numbered in assembly order (1 = bottom)
+const jobName=(j,ps)=>j==='socle'?'0-socle':j[0]==='p'?`plaque-${+j.slice(1)+1}-${slug(st.fname[ps[0].f])}`:(ps[0].f+1)+'-'+slug(ps[0].name);
 let dl=null;
 if(window.claude&&claude.use)claude.use('downloads').then(d=>dl=d).catch(()=>{});
 const slug=s=>(s||'relief').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase();
@@ -1113,8 +1220,8 @@ $('d3mf').onclick=()=>busy('Préparation du 3MF…',async()=>{
   try{if(st.mode==='kit'){const all=parts(),jobs=[...new Set(all.map(p=>p.job))],base=`${slug($('t1').value||T.name)}-${st.size}mm`;let tot=0;
       // several files: one ZIP, because Safari (iPad, iPhone) keeps only the first of several downloads
       const fl=[];for(const j of jobs){const ps=all.filter(p=>p.job===j),{blob}=await make3MF(ps);
-        fl.push({name:`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
-      const z=await zip(fl,'application/zip'),fn=`${base}-pieces-3mf.zip`;await saveFile(fn,z);
+        fl.push({name:`${base}-${jobName(j,ps)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
+      const z=await zip(fl,'application/zip'),fn=`${base}-${st.kitT==='plates'?'plaques':'pieces'}-3mf.zip`;await saveFile(fn,z);
       $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers 3MF, un par impression (${fl.map(f=>f.name.replace(base+'-','')).join(', ')}). Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`;return}
     const {blob,n}=await make3MF(),fn=`${slug($('t1').value||T.name)}-${st.size}mm.3mf`;await saveFile(fn,blob);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(blob.size/1048576,1)} Mo · ${n} pièce${n>1?'s':''}.`}
@@ -1130,17 +1237,17 @@ $('dtest').onclick=()=>busy('Préparation de l’essai…',async()=>{
     let all;try{all=parts()}finally{G.clip=null}
     const jobs=[...new Set(all.map(p=>p.job))],base=`essai-${slug($('t1').value||T.name)}-jeu-${String(st.tol).replace('.',',')}mm`,fl=[];
     for(const j of jobs){const ps=all.filter(p=>p.job===j&&p.m.I.length);if(!ps.length)continue;const {blob}=await make3MF(ps);
-      fl.push({name:`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
+      fl.push({name:`${base}-${jobName(j,ps)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
     const z=await zip(fl,'application/zip');await saveFile(base+'.zip',z);
-    $('dlN').className='note';$('dlN').textContent=`${base}.zip : ${fl.length} fichiers 3MF (le socle et ${fl.length-1} couleur${fl.length>2?'s':''}) pour un carré de 40 mm, à l’emplacement le plus chargé en couleurs.`}
+    $('dlN').className='note';$('dlN').textContent=`${base}.zip : ${fl.length} fichiers 3MF (${st.kitT==='plates'?'une plaque par couleur':'le socle et '+(fl.length-1)+' couleur'+(fl.length>2?'s':'')}) pour un carré de 40 mm, à l’emplacement le plus chargé en couleurs.`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='L’essai n’a pas pu être préparé.'}});
 $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
   try{let ps=parts();const base=`${slug($('t1').value||T.name)}-${st.size}mm`;
     if(st.mode==='kit'){const g={};for(const p of ps)(g[p.job]=g[p.job]||[]).push(p);
-      ps=Object.values(g).map(L=>({...L[0],name:L[0].job==='socle'?'Socle':L[0].name,m:joinMesh(L.map(p=>p.m))}))}
+      ps=Object.values(g).map(L=>({...L[0],name:L[0].job==='socle'?'Socle':L[0].name,fileTag:jobName(L[0].job,L),m:joinMesh(L.map(p=>p.m))}))}
     if(ps.length===1){await saveFile(`${base}.stl`,new Blob([stlBytes(ps[0].m)],{type:'model/stl'}));$('dlN').className='note';$('dlN').textContent=`${base}.stl enregistré.`;return}
     // several colours: one ZIP holding one STL per colour
-    const fl=ps.map(p=>({name:`${base}-${st.mode==='kit'&&p.job==='socle'?'0':p.f+1}-${slug(p.name)}.stl`,data:stlBytes(p.m)}));
+    const fl=ps.map(p=>({name:`${base}-${p.fileTag||(p.f+1)+'-'+slug(p.name)}.stl`,data:stlBytes(p.m)}));
     const z=await zip(fl,'application/zip'),fn=`${base}-stl.zip`;await saveFile(fn,z);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers STL, un par couleur. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
