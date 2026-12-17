@@ -1099,9 +1099,15 @@ function crc32(u){let c=~0;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8
 async function deflate(u){if(!window.CompressionStream)return null;try{return new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){return null}}
 async function zip(files,type='model/3mf'){ // [{name, data:Uint8Array | Uint8Array[]}]
   const enc=new TextEncoder(),out=[],cen=[];let off=0;
-  for(const f of files){const ch=Array.isArray(f.data)?f.data:[f.data],nm=enc.encode(f.name);
-    let crc=~0,size=0;for(const u of ch){size+=u.length;for(let i=0;i<u.length;i++)crc=CRC[(crc^u[i])&255]^(crc>>>8)}crc=~crc>>>0;
-    let d=null;if(!f.store&&window.CompressionStream){try{d=new Uint8Array(await new Response(new Blob(ch).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){d=null}}
+  for(const f of files){let ch=f.gen?[]:Array.isArray(f.data)?f.data:[f.data];const nm=enc.encode(f.name);
+    let crc=~0,size=0,d=null;
+    if(f.gen){const add=u=>{size+=u.length;for(let i=0;i<u.length;i++)crc=CRC[(crc^u[i])&255]^(crc>>>8)};
+      if(window.CompressionStream){const cs=new CompressionStream('deflate-raw'),w=cs.writable.getWriter(),res=new Response(cs.readable).arrayBuffer();
+        await f.gen(async u=>{add(u);await w.write(u)});await w.close();d=new Uint8Array(await res)}
+      else await f.gen(async u=>{add(u);ch.push(u)})}
+    else{for(const u of ch){size+=u.length;for(let i=0;i<u.length;i++)crc=CRC[(crc^u[i])&255]^(crc>>>8)}
+      if(!f.store&&window.CompressionStream){try{d=new Uint8Array(await new Response(new Blob(ch).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())}catch(e){d=null}}}
+    crc=~crc>>>0;
     const meth=d?8:0,body=d?[d]:ch,dl2=d?d.length:size;
     const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(8,meth,true);
     h.setUint32(14,crc,true);h.setUint32(18,dl2,true);h.setUint32(22,size,true);h.setUint16(26,nm.length,true);
@@ -1114,27 +1120,28 @@ async function zip(files,type='model/3mf'){ // [{name, data:Uint8Array | Uint8Ar
   return new Blob([...out,...cen,new Uint8Array(e.buffer)],{type});
 }
 // mesh XML written in chunks, so millions of triangles never build one giant string
-function meshXML(m,push){const {P,I}=m;let buf=[];const flush=()=>{if(buf.length){push(buf.join(''));buf=[]}};
-  push('<mesh><vertices>');
-  for(let i=0;i<P.length;i+=3){buf.push(`<vertex x="${+P[i].toFixed(3)}" y="${+P[i+1].toFixed(3)}" z="${+P[i+2].toFixed(3)}"/>`);if(buf.length>=20000)flush()}
-  flush();push('</vertices><triangles>');
-  for(let i=0;i<I.length;i+=3){buf.push(`<triangle v1="${I[i]}" v2="${I[i+1]}" v3="${I[i+2]}"/>`);if(buf.length>=20000)flush()}
-  flush();push('</triangles></mesh>')}
+async function meshXML(m,push){const {P,I}=m;let buf=[];const flush=async()=>{if(buf.length){const t=buf.join('');buf=[];await push(t)}};
+  await push('<mesh><vertices>');
+  for(let i=0;i<P.length;i+=3){buf.push(`<vertex x="${+P[i].toFixed(3)}" y="${+P[i+1].toFixed(3)}" z="${+P[i+2].toFixed(3)}"/>`);if(buf.length>=20000)await flush()}
+  await flush();await push('</vertices><triangles>');
+  for(let i=0;i<I.length;i+=3){buf.push(`<triangle v1="${I[i]}" v2="${I[i+1]}" v3="${I[i+2]}"/>`);if(buf.length>=20000)await flush()}
+  await flush();await push('</triangles></mesh>')}
 async function make3MF(ps,compact){
   ps=ps||parts();const enc=new TextEncoder(),cx=st.bx/2,cy=st.by/2,name=esc($('t1').value||T.name);
   const used=[...new Set(ps.map(p=>p.f))];
   const order=compact?used:Array.from({length:st.nfil},(_,f)=>f),ix=f=>order.indexOf(f);
   const mats=`<basematerials id="1">${order.map(f=>`<base name="${esc(st.fname[f])}" displaycolor="${st.fil[f].toUpperCase()}FF"/>`).join('')}</basematerials>`;
   const pid=ps.length+2;
-  const model=[],put=t=>model.push(enc.encode(t));
-  put(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${name}</metadata><metadata name="Application">Atelier relief 3D</metadata><resources>${mats}`);
-  ps.forEach((p,i)=>{put(`<object id="${i+2}" type="model" name="${esc(p.name)}" pid="1" pindex="${ix(p.f)}">`);meshXML(p.m,put);put('</object>')});
-  put(`<object id="${pid}" type="model" name="${name}"><components>${ps.map((p,i)=>`<component objectid="${i+2}"/>`).join('')}</components></object></resources><build><item objectid="${pid}" transform="1 0 0 0 1 0 0 0 1 ${cx} ${cy} 0"/></build></model>`);
+  // the model text is generated while it is compressed, never held whole in memory (iPad)
+  const model=async write=>{const put=t=>write(enc.encode(t));
+  await put(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${name}</metadata><metadata name="Application">Atelier relief 3D</metadata><resources>${mats}`);
+  for(let i=0;i<ps.length;i++){const p=ps[i];await put(`<object id="${i+2}" type="model" name="${esc(p.name)}" pid="1" pindex="${ix(p.f)}">`);await meshXML(p.m,put);await put('</object>')}
+  await put(`<object id="${pid}" type="model" name="${name}"><components>${ps.map((p,i)=>`<component objectid="${i+2}"/>`).join('')}</components></object></resources><build><item objectid="${pid}" transform="1 0 0 0 1 0 0 0 1 ${cx} ${cy} 0"/></build></model>`)};
   const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="${pid}"><metadata key="name" value="${name}"/><metadata key="extruder" value="${ix(ps[0].f)+1}"/>${ps.map((p,i)=>`<part id="${i+2}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${ix(p.f)+1}"/></part>`).join('')}</object></config>`;
   const files=[
     {name:'[Content_Types].xml',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/><Default Extension="xml" ContentType="text/xml"/></Types>')},
     {name:'_rels/.rels',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')},
-    {name:'3D/3dmodel.model',data:model},
+    {name:'3D/3dmodel.model',gen:model},
     {name:'Metadata/model_settings.config',data:enc.encode(cfg)}];
   if(st.mode==='mono'){const bl=bandLayers(),lh=st.lh;
     const codes=bl.map(b=>`<code print_z="${(b.z+lh).toFixed(2)}" type="0" extruder="1" color="${st.fil[b.f].toUpperCase()}" extra="" gcode="M600"/>`).join('');
@@ -1144,6 +1151,8 @@ async function make3MF(ps,compact){
 }
 // plate file name: plateau-N-colours (filament 1, 2… in that order inside the file)
 function plateName(base,j,ps){const fs=[...new Set(ps.map(p=>p.f))];return `${base}-plateau-${j.slice(1)}-${fs.map(f=>slug(st.fname[f])).join('+')}.3mf`}
+function expErr(e){$('dlN').className='note err';const m=String(e&&(e.message||e.name)||e);
+  $('dlN').textContent=/memory|mémoire|allocation|RangeError|out of/i.test(m+(e&&e.name))?`La préparation du fichier a manqué de mémoire (${m}). Choisissez la précision « 2 × couche » ou « 4 × couche », ou une maquette plus petite, puis recommencez.`:`Le téléchargement a été refusé ou a échoué. Détail : ${m}`}
 let dl=null;
 if(window.claude&&claude.use)claude.use('downloads').then(d=>dl=d).catch(()=>{});
 const slug=s=>(s||'relief').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase();
@@ -1161,7 +1170,7 @@ $('d3mf').onclick=()=>busy('Préparation du 3MF…',async()=>{
       $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers 3MF, un par plateau (${fl.map(f=>f.name.replace(base+'-','')).join(', ')}) ; dans chaque fichier, le filament 1 est la première couleur du nom, le 2 la suivante. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`;return}
     const {blob,n}=await make3MF(),fn=`${slug($('t1').value||T.name)}-${st.size}mm.3mf`;await saveFile(fn,blob);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(blob.size/1048576,1)} Mo · ${n} pièce${n>1?'s':''}.`}
-  catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
+  catch(e){expErr(e)}});
 // assembly test: the 40 mm square of the model with the most colour boundaries
 $('dtest').onclick=()=>busy('Préparation de l’essai…',async()=>{
   try{const {N,step,cf}=G,w=Math.min(N,Math.round(40/step)),sc=Math.max(1,Math.round(5/step));let best=null;
@@ -1176,7 +1185,7 @@ $('dtest').onclick=()=>busy('Préparation de l’essai…',async()=>{
       fl.push({name:plateName(base,j,ps),data:new Uint8Array(await blob.arrayBuffer()),store:true})}
     const z=await zip(fl,'application/zip');await saveFile(base+'.zip',z);
     $('dlN').className='note';$('dlN').textContent=`${base}.zip : ${fl.length} fichiers 3MF (un par plateau) pour un carré de 40 mm, à l’emplacement le plus chargé en couleurs.`}
-  catch(e){$('dlN').className='note err';$('dlN').textContent='L’essai n’a pas pu être préparé.'}});
+  catch(e){$('dlN').className='note err';$('dlN').textContent='L’essai n’a pas pu être préparé. Détail : '+String(e&&(e.message||e.name)||e)}});
 $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
   try{let ps=parts();const base=`${slug($('t1').value||T.name)}-${st.size}mm`;
     if(st.mode==='kit'){const g={};for(const p of ps)(g[p.job+'|'+p.f]=g[p.job+'|'+p.f]||[]).push(p); // one STL per plate and colour
@@ -1186,7 +1195,7 @@ $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
     const fl=ps.map(p=>({name:st.mode==='kit'?`${base}-${slug(p.name)}.stl`:`${base}-${p.f+1}-${slug(p.name)}.stl`,data:stlBytes(p.m)}));
     const z=await zip(fl,'application/zip'),fn=`${base}-stl.zip`;await saveFile(fn,z);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers STL, un par couleur. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`}
-  catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
+  catch(e){expErr(e)}});
 
 window.relief={get G(){return G},get T(){return T},get st(){return st}}; // lecture seule, pour les tests
 /* start */
