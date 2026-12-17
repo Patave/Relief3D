@@ -75,6 +75,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .res b{display:block;font:600 20px "Barlow Condensed",sans-serif;color:var(--ink)}
 .res .bad b{color:var(--acc)}
 .fil{display:grid;grid-template-columns:28px 44px minmax(0,1fr);gap:8px;align-items:center;margin-top:6px}
+.fil.pl{grid-template-columns:28px 44px minmax(0,1fr) 128px}
 .fil i{font-style:normal;font-weight:600;text-align:center;color:var(--mute)}
 .cat{display:grid;grid-template-columns:minmax(0,1fr) 46px 130px;gap:8px;align-items:center;margin-top:6px;font-size:15px}
 .cat small{display:block;color:var(--mute);font-size:13px}
@@ -185,8 +186,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       </div>
       <label>Couleurs</label>
       <div class="seg" id="mode">
-        <button data-v="ams">Système multicolore</button>
-        <button data-v="mono">Sans, changements manuels</button>
+        <button data-v="ams">Imprimé en multicolore (AMS)</button>
         <button data-v="kit">Pièces à coller</button>
       </div>
       <p class="note" id="modeN"></p>
@@ -308,9 +308,9 @@ const CATS=[
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
-  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
+  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
   cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
-const st=Object.assign({},DEF,load());
+const st=Object.assign({},DEF,load());if(st.mode==='mono')st.mode='ams';
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
 function save(){try{localStorage.setItem('relief3d-v9',JSON.stringify(st))}catch(e){}}
 let T={},G=null;
@@ -557,6 +557,8 @@ function buildGrid(){
   const {cf,pieces,merged,grown}=cellFil(cl,N,step);
   return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried};
 }
+// plate (one print, one 3MF) of each filament in « pièces à coller » mode; the fond's plate is the socle
+function plOf(f){const p=st.plates&&st.plates[f];if(p>=1)return p;if(f===st.filS)return 1;let n=1;for(let g=0;g<=f;g++)if(g!==st.filS)n++;return n}
 // filament of each cell; in « pièces à coller » mode, pieces smaller than minA go to the socle colour
 const WSLOPE=0.15; // above ~8.5°, water is not a lake or the sea any more
 function cellFil(cl,N,step){
@@ -564,12 +566,13 @@ function cellFil(cl,N,step){
   const pieces={},lab=new Int32Array(N*N).fill(-1);let merged=0;
   if(st.mode!=='kit')return {cf,pieces,merged};
   const minC=st.minA/(step*step),q=new Int32Array(N*N),nb=k=>{const i=k%N,j=(k-i)/N,o=[];if(i>0)o.push(k-1);if(i<N-1)o.push(k+1);if(j>0)o.push(k-N);if(j<N-1)o.push(k+N);return o};
-  // connected areas of one colour (the socle colour is not a piece)
+  // connected areas of one plate (the socle's plate is not a piece); a piece can hold several colours of its plate
+  const P0=plOf(st.filS),pl=f=>f<0?-1:plOf(f);
   const comps=()=>{lab.fill(-1);const out=[];
-    for(let s0=0;s0<N*N;s0++){const f=cf[s0];if(f<0||f===st.filS||lab[s0]>=0)continue;
+    for(let s0=0;s0<N*N;s0++){const f=cf[s0];if(f<0||pl(f)===P0||lab[s0]>=0)continue;const P=pl(f);
       let h=0,t=0;q[t++]=s0;lab[s0]=out.length;
-      while(h<t){for(const k2 of nb(q[h++]))if(lab[k2]<0&&cf[k2]===f){lab[k2]=out.length;q[t++]=k2}}
-      out.push({f,cells:Array.from(q.subarray(0,t))})}return out};
+      while(h<t){for(const k2 of nb(q[h++]))if(lab[k2]<0&&pl(cf[k2])===P){lab[k2]=out.length;q[t++]=k2}}
+      out.push({f,p:P,cells:Array.from(q.subarray(0,t))})}return out};
   let cs=comps(),grown=0;
   if(st.small==='grow'){ // small areas grow outwards (up to growMM) until they reach the minimum size, instead of vanishing
     const small=new Uint8Array(cs.length);cs.forEach((c,n)=>{if(c.cells.length<minC)small[n]=1});
@@ -578,14 +581,14 @@ function cellFil(cl,N,step){
       // a tiny islet with only water around may widen onto the flat sea (better than turning sea blue up its slopes)
       let islet=!w0;if(islet)for(const k of c.cells){for(const k2 of nb(k))if(!own.has(k2)&&cf[k2]>=0&&!wet(k2)){islet=false;break}if(!islet)break}
       for(let r=0;r<(islet?2*maxR:maxR)&&cnt<minC&&fr.length;r++){const nx=[];
-        for(const k of fr){for(const k2 of nb(k)){if(cnt>=minC)break;if(cf[k2]<0||cf[k2]===c.f||taken[k2]||(wet(k2)!==w0&&!islet))continue;if(lab[k2]>=0&&small[lab[k2]])continue;cf[k2]=c.f;taken[k2]=1;nx.push(k2);cnt++}}
+        for(const k of fr){for(const k2 of nb(k)){if(cnt>=minC)break;if(cf[k2]<0||pl(cf[k2])===c.p||taken[k2]||(wet(k2)!==w0&&!islet))continue;if(lab[k2]>=0&&small[lab[k2]])continue;cf[k2]=cf[k];taken[k2]=1;nx.push(k2);cnt++}}
         fr=nx}if(cnt>c.cells.length)grown++});
     cs=comps()}
   // still too small: take the colour that surrounds them (a speck on a summit stays like the summit, not sea blue)
   cs.sort((a,b)=>a.cells.length-b.cells.length);
-  for(const c of cs){if(c.cells.length>=minC){pieces[c.f]=(pieces[c.f]||0)+1;continue}
+  for(const c of cs){if(c.cells.length>=minC){pieces[c.p]=(pieces[c.p]||0)+1;continue}
     const cnt=new Map(),own=new Set(c.cells),isWet=k=>cl[k]===5||cl[k]===7,w0=isWet(c.cells[0]);
-    for(const k of c.cells)for(const k2 of nb(k)){const g=cf[k2];if(g>=0&&!own.has(k2)&&g!==c.f)cnt.set(g,(cnt.get(g)||0)+(isWet(k2)===w0?1000:1))} // same nature (water / land) first
+    for(const k of c.cells)for(const k2 of nb(k)){const g=cf[k2];if(g>=0&&!own.has(k2)&&pl(g)!==c.p)cnt.set(g,(cnt.get(g)||0)+(isWet(k2)===w0?1000:1))} // same nature (water / land) first
     let best=st.filS,bn=0;for(const [g,n] of cnt)if(n>bn){bn=n;best=g}
     for(const k of c.cells)cf[k]=best;merged++}
   // last check: no land cell may stay in a water-only colour (water never climbs onto the land)
@@ -599,7 +602,7 @@ function cellFil(cl,N,step){
       if(!upd.length)break;for(const [k,g] of upd)cf[k]=g;todo=nx}
     for(const k of todo)cf[k]=st.cat[cl[k]]}
   // pieces count again: a speck can have joined a neighbouring piece
-  if(merged||dry){for(const f in pieces)delete pieces[f];for(const c of comps())if(c.cells.length>=minC)pieces[c.f]=(pieces[c.f]||0)+1}
+  if(merged||dry){for(const f in pieces)delete pieces[f];for(const c of comps())if(c.cells.length>=minC)pieces[c.p]=(pieces[c.p]||0)+1}
   return {cf,pieces,merged,grown};
 }
 // growable typed arrays
@@ -612,11 +615,11 @@ function solid(mask,top,bot,opt={}){
   const inn=(i,j)=>i>=0&&j>=0&&i<N&&j<N&&mask(j*N+i);
   const pinch=v=>{const i=v%V,j=Math.floor(v/V),nw=inn(i-1,j-1),ne=inn(i,j-1),sw=inn(i-1,j),se=inn(i,j);return (nw&&se&&!ne&&!sw)||(ne&&sw&&!nw&&!se)};
   // a vertex where two cells touch only by a corner is split in two, so every edge stays manifold
-  const tol=opt.shrink||0,cut=G.clip,ty=(i,j)=>{if(i<0||j<0||i>=N||j>=N||G.cl[j*N+i]===255||(cut&&!cut(j*N+i)))return -1;const q=j*N+i;return mask(q)?1:opt.keep&&opt.keep(q)?-1:0},bd=(p,q)=>p+q===1;
+  const tol=opt.shrink||0,cut=G.clip,ty=(i,j)=>{if(i<0||j<0||i>=N||j>=N||G.cl[j*N+i]===255||(cut&&!cut(j*N+i)))return -1;const q=j*N+i;return (opt.grp?opt.grp(q):mask(q))?1:opt.keep&&opt.keep(q)?-1:0},bd=(p,q)=>p+q===1;
   const vx=(v,ci,cj,b)=>{const pv=pinch(v),side=(ci===v%V&&pv)?2:0,m=maps[side+b];
     if(m[v]<0){m[v]=P.n/3;const vi=v%V,vj=(v-vi)/V;let dx=0,dy=0;
       if(tol){let sx=0,sy=0;
-        if(pv){sx=ci+.5-vi;sy=-(cj+.5-vj)}
+        if(pv){if(!(opt.grp&&ty(vi-1,vj-1)===1&&ty(vi,vj-1)===1&&ty(vi-1,vj)===1&&ty(vi,vj)===1)){sx=ci+.5-vi;sy=-(cj+.5-vj)}}
         else{ // move only across edges shared with another colour, never across the frame edge
           const nw=ty(vi-1,vj-1),ne=ty(vi,vj-1),sw=ty(vi-1,vj),se=ty(vi,vj);
           if(bd(nw,ne))sx+=ne===1?1:-1;if(bd(sw,se))sx+=se===1?1:-1;
@@ -668,14 +671,18 @@ function parts(){
   if(st.mode==='mono'){const f0=bandsSorted()[0].f,out=[{name:'Relief',f:f0,m:solid(inside,v=>H[v],()=>0,{flatBottom:true})}];
     if(G.nbc)out.push({name:'Bâtiments',f:f0,m:solid(isB,top,v=>H[v]-0.4)});return out}
   if(st.mode==='kit'){const cf0=G.cf,cut=G.clip||(()=>true),cf=G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0,fl=Math.min(st.floor,st.base-0.6),out=[],g2=st.tol/2;
-    // every boundary between two colours gets the full gap: each side moves back by half of it
-    // socle: a floor plate plus the socle-colour areas at full height (overlapping by 0.3 mm, merged by the slicer)
-    const plate=solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true}),cols=solid(k=>cf[k]===st.filS,v=>H[v],()=>Math.max(0,fl-0.3),{flatBottom:true,shrink:g2});
-    out.push({name:'Socle',f:st.filS,m:plate,job:'socle'});if(cols.I.length)out.push({name:'Socle relief',f:st.filS,m:cols,job:'socle'});
-    if(G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS,top,v=>H[v]-0.3,{shrink:g2,keep:k=>cf[k]===st.filS});if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job:'socle'})}
-    for(let f=0;f<st.nfil;f++){if(f===st.filS)continue;
-      const m=solid(k=>cf[k]===f,v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),()=>fl,{flatBottom:true,shrink:g2});
-      if(m.I.length)out.push({name:st.fname[f]||('Filament '+(f+1)),f,m,job:'f'+f})}
+    // every boundary between two plates gets the full gap: each side moves back by half of it; colours of one plate touch without gap
+    // inside a plate the colours are stacked: one colour is the body, the others are a skin on top of it
+    const P0=plOf(st.filS),plC=k=>cf[k]<0?-1:plOf(cf[k]),skin=Math.max(0.4,st.skin),split=v=>Math.max(H[v]-skin,(H[v]+fl)/2);
+    const tp=f=>v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),area={};for(let k=0;k<cf.length;k++)if(cf[k]>=0)area[cf[k]]=(area[cf[k]]||0)+1;
+    const plates=[...new Set(Object.keys(area).map(f=>plOf(+f)))].sort((x,y)=>(x===P0?-1:y===P0?1:x-y));
+    for(const P of plates){const fs=Object.keys(area).map(Number).filter(f=>plOf(f)===P),grp=k=>plC(k)===P,job='p'+P;
+      const body=P===P0?st.filS:fs.reduce((x,y)=>area[y]>area[x]?y:x),bot=P===P0?()=>Math.max(0,fl-0.3):()=>fl,nm=f=>st.fname[f]||('Filament '+(f+1));
+      if(P===P0)out.push({name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true}),job});
+      if(fs.length===1){const f=fs[0],m=solid(grp,tp(f),bot,{flatBottom:true,shrink:g2,grp});if(m.I.length)out.push({name:P===P0?'Socle relief':nm(f),f,m,job});}
+      else{const m=solid(grp,split,bot,{flatBottom:true,shrink:g2,grp});if(m.I.length)out.push({name:(P===P0?'Socle':'Corps')+' '+nm(body).toLowerCase(),f:body,m,job});
+        for(const f of [body,...fs.filter(x=>x!==body)]){const sk=solid(k=>cf[k]===f,tp(f),split,{shrink:g2,grp});if(sk.I.length)out.push({name:nm(f),f,m:sk,job})}}
+      if(P===P0&&G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS&&st.filS!==st.cat[6],top,v=>H[v]-0.3,{shrink:g2,keep:grp});if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job})}}
     return out}
   const skin=Math.min(st.skin,st.base-0.4),out=[];
   out.push({name:'Socle',f:st.filS,m:solid(inside,v=>H[v]-skin,()=>0,{flatBottom:true})});
@@ -845,8 +852,10 @@ function stats(){if(!G)return;
   $('chg').innerHTML=[`<li><span><span class="dot" style="background:${esc(st.fil[bandsSorted()[0].f])}"></span>Départ : ${esc(st.fname[bandsSorted()[0].f])}</span><span>couche 1</span></li>`]
     .concat(bl.map(b=>`<li><span><span class="dot" style="background:${esc(st.fil[b.f])}"></span>${esc(st.fname[b.f])} dès ${nf(b.a)} m</span><span>couche ${b.L+1} · Z ${nf(b.z+lh,2)} mm</span></li>`)).join('');
   $('mergeN').textContent=st.mode!=='mono'&&st.autoFil&&st.dropped&&st.dropped.length?`Pas assez de filaments : ${st.dropped.join(', ')}. Ajoutez un filament pour séparer ces couleurs.`:(st.mode==='mono'?'Sans système multicolore, les bâtiments et les hauts-fonds ne peuvent pas avoir leur propre couleur : seules les tranches d\u2019altitude changent de filament (lagon en bleu clair seulement avec les fonds marins).':'');
-  if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),pc=Object.entries(G.pieces).map(([f,n])=>`${n} ${st.fname[f].toLowerCase()}`);
-    $('kitN').textContent=`À imprimer : le socle (${st.fname[st.filS].toLowerCase()}) puis ${pc.length?pc.join(', '):'aucune pièce'} pièce${Object.values(G.pieces).reduce((a,b)=>a+b,0)>1?'s':''}. `+
+  if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),P0=plOf(st.filS),inUse=new Set();for(const f of G.cf)if(f>=0)inUse.add(f);
+    const cols=P=>[...inUse].filter(f=>plOf(f)===P).sort((a,b)=>(a===st.filS?-1:b===st.filS?1:0)).map(f=>st.fname[f].toLowerCase()),pls=[...new Set([...inUse].map(plOf))].sort((a,b)=>(a===P0?-1:b===P0?1:a-b));
+    const pc=pls.map(P=>P===P0?`plateau ${P} : le socle (${cols(P).join(' + ')})`:`plateau ${P} : ${G.pieces[P]||0} pièce${(G.pieces[P]||0)>1?'s':''} (${cols(P).join(' + ')})`);
+    $('kitN').textContent=`À imprimer : ${pc.join(' ; ')}. Dans un plateau à plusieurs couleurs, la première fait le corps et les autres une peau de ${nf(Math.max(0.4,st.skin),1)} mm posée dessus. `+
       (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm² (de 1,5 mm au plus) pour rester visible${G.grown>1?'s':''}. `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'prennent':'prend'} la couleur qui l’entoure. `:'')+
       `Les logements ont un fond à ${nf(fl,1)} mm. Entre deux couleurs, il reste un espace de ${nf(st.tol,2)} mm (chaque côté recule de ${nf(st.tol/2,2)} mm), partout pareil : socle et pièces, pièces entre elles. Bords extérieurs de la maquette non réduits.`}
   $('dlN').textContent=st.mode==='kit'
@@ -898,7 +907,7 @@ function mark(){
     :st.mode==='ams'
     ?`Chaque zone du terrain reçoit son filament : le ${p.ms||'système multicolore'} change de couleur à l'intérieur d'une même couche. Seule une peau en surface est colorée, pour limiter les purges.`
     :`Une seule buse, un filament à la fois : la couleur change par tranches d'altitude, avec une pause à la bonne couche pour changer de bobine.`;
-  $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode!=='ams';$('kitBox').hidden=st.mode!=='kit';
+  $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode==='mono';$('kitBox').hidden=st.mode!=='kit';
 }
 for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD']){
   const el=$(id);el.value=st[id];$(id+'V').textContent=fmt[id+'V'](st[id]);
@@ -922,17 +931,19 @@ $('nfil').onchange=()=>{st.nfil=Math.max(1,Math.min(16,Math.round(+$('nfil').val
 function opts(sel){return Array.from({length:st.nfil},(_,f)=>`<option value="${f}"${f===sel?' selected':''}>${f+1}. ${esc(st.fname[f])}</option>`).join('')}
 function uiColors(){
   defaults();
-  $('fils').innerHTML=Array.from({length:st.nfil},(_,f)=>`<div class="fil"><i>${f+1}</i><input type="color" data-f="${f}" value="${esc(st.fil[f])}" aria-label="Couleur du filament ${f+1}"><input type="text" data-n="${f}" value="${esc(st.fname[f])}" aria-label="Nom du filament ${f+1}"></div>`).join('');
+  const kp=st.mode==='kit';
+  $('fils').innerHTML=(kp?'<p class="note">Plateau : les couleurs d’un même plateau s’impriment ensemble (un 3MF) ; une couleur fait le corps des pièces, les autres sont posées dessus en peau. Le plateau du fond est le socle.</p>':'')+Array.from({length:st.nfil},(_,f)=>`<div class="fil${kp?' pl':''}"><i>${f+1}</i><input type="color" data-f="${f}" value="${esc(st.fil[f])}" aria-label="Couleur du filament ${f+1}"><input type="text" data-n="${f}" value="${esc(st.fname[f])}" aria-label="Nom du filament ${f+1}">${kp?`<select data-p="${f}" aria-label="Plateau du filament ${f+1}">${Array.from({length:st.nfil},(_,n)=>`<option value="${n+1}"${plOf(f)===n+1?' selected':''}>Plateau ${n+1}</option>`).join('')}</select>`:''}</div>`).join('');
   $('cats').innerHTML=CATS.map((c,i)=>`<div class="cat"><div>${esc(c.n)}</div><div class="pct"></div><select data-c="${i}" aria-label="Filament pour ${esc(c.n)}">${opts(st.cat[i])}</select></div>`).join('');
   $('filS').innerHTML=opts(st.filS);
   const b=st.bands;
   $('bands').innerHTML=b.map((x,i)=>`<div class="band">${i?`<input type="number" data-a="${i}" value="${x.a??''}" step="10" aria-label="Altitude de début, en mètres">`:'<div>Base du modèle</div>'}<select data-b="${i}" aria-label="Filament de la tranche">${opts(x.f)}</select>${i?`<button class="sm" data-x="${i}" aria-label="Supprimer la tranche">✕</button>`:'<span></span>'}</div>`).join('');
   if(G)paint();
 }
+$('fils').onchange=e=>{const p=e.target.dataset.p;if(p!==undefined){st.plates=Array.from({length:st.nfil},(_,f)=>plOf(f));st.plates[p]=+e.target.value;redraw();save()}};
 $('fils').oninput=e=>{const f=e.target.dataset.f,n=e.target.dataset.n;if(f!==undefined){st.fil[f]=e.target.value;manual();redrawColors()}if(n!==undefined){st.fname[n]=e.target.value;clearTimeout($('fils').t);$('fils').t=setTimeout(()=>{uiColors();save()},500)}};
 function redrawColors(){clearTimeout(redrawColors.t);redrawColors.t=setTimeout(()=>{redraw();save()},60)}
 $('cats').onchange=e=>{const c=e.target.dataset.c;if(c!==undefined){st.cat[c]=+e.target.value;manual();redraw();save()}};
-$('filS').onchange=()=>{st.filS=+$('filS').value;paint();save()};
+$('filS').onchange=()=>{st.filS=+$('filS').value;if(st.mode==='kit'){uiColors();redraw()}else paint();save()};
 $('bands').onchange=e=>{const a=e.target.dataset.a,b=e.target.dataset.b;if(a!==undefined)st.bands[a].a=+e.target.value;if(b!==undefined)st.bands[b].f=+e.target.value;paint();save()};
 $('bands').onclick=e=>{const x=e.target.closest('[data-x]');if(x){st.bands.splice(+x.dataset.x,1);uiColors();save()}};
 $('addB').onclick=()=>{const last=bandsSorted().slice(-1)[0];st.bands.push({a:Math.round(((last.a??G.mn)+G.mx)/2/10)*10,f:Math.min(st.nfil-1,last.f+1)});uiColors();save()};
@@ -1109,16 +1120,17 @@ function meshXML(m,push){const {P,I}=m;let buf=[];const flush=()=>{if(buf.length
   flush();push('</vertices><triangles>');
   for(let i=0;i<I.length;i+=3){buf.push(`<triangle v1="${I[i]}" v2="${I[i+1]}" v3="${I[i+2]}"/>`);if(buf.length>=20000)flush()}
   flush();push('</triangles></mesh>')}
-async function make3MF(ps){
+async function make3MF(ps,compact){
   ps=ps||parts();const enc=new TextEncoder(),cx=st.bx/2,cy=st.by/2,name=esc($('t1').value||T.name);
   const used=[...new Set(ps.map(p=>p.f))];
-  const mats=`<basematerials id="1">${Array.from({length:st.nfil},(_,f)=>`<base name="${esc(st.fname[f])}" displaycolor="${st.fil[f].toUpperCase()}FF"/>`).join('')}</basematerials>`;
+  const order=compact?used:Array.from({length:st.nfil},(_,f)=>f),ix=f=>order.indexOf(f);
+  const mats=`<basematerials id="1">${order.map(f=>`<base name="${esc(st.fname[f])}" displaycolor="${st.fil[f].toUpperCase()}FF"/>`).join('')}</basematerials>`;
   const pid=ps.length+2;
   const model=[],put=t=>model.push(enc.encode(t));
   put(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${name}</metadata><metadata name="Application">Atelier relief 3D</metadata><resources>${mats}`);
-  ps.forEach((p,i)=>{put(`<object id="${i+2}" type="model" name="${esc(p.name)}" pid="1" pindex="${p.f}">`);meshXML(p.m,put);put('</object>')});
+  ps.forEach((p,i)=>{put(`<object id="${i+2}" type="model" name="${esc(p.name)}" pid="1" pindex="${ix(p.f)}">`);meshXML(p.m,put);put('</object>')});
   put(`<object id="${pid}" type="model" name="${name}"><components>${ps.map((p,i)=>`<component objectid="${i+2}"/>`).join('')}</components></object></resources><build><item objectid="${pid}" transform="1 0 0 0 1 0 0 0 1 ${cx} ${cy} 0"/></build></model>`);
-  const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="${pid}"><metadata key="name" value="${name}"/><metadata key="extruder" value="${ps[0].f+1}"/>${ps.map((p,i)=>`<part id="${i+2}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${p.f+1}"/></part>`).join('')}</object></config>`;
+  const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="${pid}"><metadata key="name" value="${name}"/><metadata key="extruder" value="${ix(ps[0].f)+1}"/>${ps.map((p,i)=>`<part id="${i+2}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${ix(p.f)+1}"/></part>`).join('')}</object></config>`;
   const files=[
     {name:'[Content_Types].xml',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/><Default Extension="xml" ContentType="text/xml"/></Types>')},
     {name:'_rels/.rels',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')},
@@ -1130,6 +1142,8 @@ async function make3MF(ps){
     files.push({name:'Metadata/custom_gcode_per_layer.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_layer><plate><plate_info id="1"/>${bl.map(b=>`<layer top_z="${(b.z+lh).toFixed(2)}" type="0" extruder="1" color="${st.fil[b.f].toUpperCase()}" extra="" gcode="M600"/>`).join('')}<mode value="SingleExtruder"/></plate></custom_gcodes_per_layer>`)})}
   return {blob:await zip(files),n:ps.length};
 }
+// plate file name: plateau-N-colours (filament 1, 2… in that order inside the file)
+function plateName(base,j,ps){const fs=[...new Set(ps.map(p=>p.f))];return `${base}-plateau-${j.slice(1)}-${fs.map(f=>slug(st.fname[f])).join('+')}.3mf`}
 let dl=null;
 if(window.claude&&claude.use)claude.use('downloads').then(d=>dl=d).catch(()=>{});
 const slug=s=>(s||'relief').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w]+/g,'-').replace(/^-|-$/g,'').toLowerCase();
@@ -1141,10 +1155,10 @@ async function busy(msg,fn){$('busy').textContent=msg;$('busy').classList.add('o
 $('d3mf').onclick=()=>busy('Préparation du 3MF…',async()=>{
   try{if(st.mode==='kit'){const all=parts(),jobs=[...new Set(all.map(p=>p.job))],base=`${slug($('t1').value||T.name)}-${st.size}mm`;let tot=0;
       // several files: one ZIP, because Safari (iPad, iPhone) keeps only the first of several downloads
-      const fl=[];for(const j of jobs){const ps=all.filter(p=>p.job===j),{blob}=await make3MF(ps);
-        fl.push({name:`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
+      const fl=[];for(const j of jobs){const ps=all.filter(p=>p.job===j),{blob}=await make3MF(ps,true);
+        fl.push({name:plateName(base,j,ps),data:new Uint8Array(await blob.arrayBuffer()),store:true})}
       const z=await zip(fl,'application/zip'),fn=`${base}-pieces-3mf.zip`;await saveFile(fn,z);
-      $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers 3MF, un par impression (${fl.map(f=>f.name.replace(base+'-','')).join(', ')}). Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`;return}
+      $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers 3MF, un par plateau (${fl.map(f=>f.name.replace(base+'-','')).join(', ')}) ; dans chaque fichier, le filament 1 est la première couleur du nom, le 2 la suivante. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`;return}
     const {blob,n}=await make3MF(),fn=`${slug($('t1').value||T.name)}-${st.size}mm.3mf`;await saveFile(fn,blob);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(blob.size/1048576,1)} Mo · ${n} pièce${n>1?'s':''}.`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
@@ -1158,18 +1172,18 @@ $('dtest').onclick=()=>busy('Préparation de l’essai…',async()=>{
     G.clip=k=>{const i=k%N,j=(k-i)/N;return i>=best.i0&&i<best.i0+w&&j>=best.j0&&j<best.j0+w};
     let all;try{all=parts()}finally{G.clip=null}
     const jobs=[...new Set(all.map(p=>p.job))],base=`essai-${slug($('t1').value||T.name)}-jeu-${String(st.tol).replace('.',',')}mm`,fl=[];
-    for(const j of jobs){const ps=all.filter(p=>p.job===j&&p.m.I.length);if(!ps.length)continue;const {blob}=await make3MF(ps);
-      fl.push({name:`${base}-${j==='socle'?'0-socle':(ps[0].f+1)+'-'+slug(ps[0].name)}.3mf`,data:new Uint8Array(await blob.arrayBuffer()),store:true})}
+    for(const j of jobs){const ps=all.filter(p=>p.job===j&&p.m.I.length);if(!ps.length)continue;const {blob}=await make3MF(ps,true);
+      fl.push({name:plateName(base,j,ps),data:new Uint8Array(await blob.arrayBuffer()),store:true})}
     const z=await zip(fl,'application/zip');await saveFile(base+'.zip',z);
-    $('dlN').className='note';$('dlN').textContent=`${base}.zip : ${fl.length} fichiers 3MF (le socle et ${fl.length-1} couleur${fl.length>2?'s':''}) pour un carré de 40 mm, à l’emplacement le plus chargé en couleurs.`}
+    $('dlN').className='note';$('dlN').textContent=`${base}.zip : ${fl.length} fichiers 3MF (un par plateau) pour un carré de 40 mm, à l’emplacement le plus chargé en couleurs.`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='L’essai n’a pas pu être préparé.'}});
 $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
   try{let ps=parts();const base=`${slug($('t1').value||T.name)}-${st.size}mm`;
-    if(st.mode==='kit'){const g={};for(const p of ps)(g[p.job]=g[p.job]||[]).push(p);
-      ps=Object.values(g).map(L=>({...L[0],name:L[0].job==='socle'?'Socle':L[0].name,m:joinMesh(L.map(p=>p.m))}))}
+    if(st.mode==='kit'){const g={};for(const p of ps)(g[p.job+'|'+p.f]=g[p.job+'|'+p.f]||[]).push(p); // one STL per plate and colour
+      ps=Object.values(g).map(L=>({...L[0],name:`plateau-${L[0].job.slice(1)}-${st.fname[L[0].f]}`,m:joinMesh(L.map(p=>p.m))}))}
     if(ps.length===1){await saveFile(`${base}.stl`,new Blob([stlBytes(ps[0].m)],{type:'model/stl'}));$('dlN').className='note';$('dlN').textContent=`${base}.stl enregistré.`;return}
     // several colours: one ZIP holding one STL per colour
-    const fl=ps.map(p=>({name:`${base}-${st.mode==='kit'&&p.job==='socle'?'0':p.f+1}-${slug(p.name)}.stl`,data:stlBytes(p.m)}));
+    const fl=ps.map(p=>({name:st.mode==='kit'?`${base}-${slug(p.name)}.stl`:`${base}-${p.f+1}-${slug(p.name)}.stl`,data:stlBytes(p.m)}));
     const z=await zip(fl,'application/zip'),fn=`${base}-stl.zip`;await saveFile(fn,z);
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers STL, un par couleur. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`}
   catch(e){$('dlN').className='note err';$('dlN').textContent='Le téléchargement a été refusé ou a échoué.'}});
