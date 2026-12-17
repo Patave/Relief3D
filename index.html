@@ -197,7 +197,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
     <section>
       <h2>4. Les couleurs</h2>
       <h3>Filaments</h3>
-      <div class="row" style="align-items:center"><label for="nfil" style="margin:0">Nombre de filaments</label><input type="number" id="nfil" min="1" max="16" style="flex:0 0 90px"></div>
+      <div class="row" style="align-items:center"><label for="nfil" style="margin:0">Nombre de couleurs (bobines)</label><input type="number" id="nfil" min="1" max="16" style="flex:0 0 90px"></div>
+      <div id="slotBox"><div class="row" style="align-items:center"><label for="slots" style="margin:0">Emplacements dans l’AMS</label><input type="number" id="slots" min="1" max="16" style="flex:0 0 90px"></div>
+      <div class="note" id="swapN"></div></div>
       <label class="check"><input type="checkbox" id="autoF"> Adapter les filaments au terrain</label>
       <label for="pal">Style des couleurs</label><select id="pal"><option value="lagon">Lagon : mer bleue, sommets marron</option><option value="ile">Île : mer bleu pâle, prairie vert clair, sommets blancs</option></select>
       <p class="note err" id="mergeN"></p>
@@ -308,7 +310,7 @@ const CATS=[
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
-  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
+  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,slots:4,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
   cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
@@ -555,7 +557,14 @@ function buildGrid(){
     for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])bv[v]=Math.max(bv[v],mm)}
   let hmax=0;for(let v=0;v<V*V;v++)hmax=Math.max(hmax,H[v]+bv[v]);
   const {cf,pieces,merged,grown}=cellFil(cl,N,step);
-  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried};
+  // AMS with fewer slots than colours: the altitude colour only starts at its altitude, so it can share a slot (spool changed by hand).
+  // Rock or earth that took that colour lower down get another one, otherwise the slot would still be needed below.
+  let lowAlt=0;if(st.mode==='ams'&&st.nfil>st.slots&&st.altOn){const fa=st.cat[8];let zA=1e9;
+    const cmin=k=>{const i=k%N,j=(k-i)/N;return Math.min(H[j*V+i],H[j*V+i+1],H[(j+1)*V+i],H[(j+1)*V+i+1])};
+    for(let k=0;k<N*N;k++)if(cl[k]===8)zA=Math.min(zA,cmin(k));
+    if(zA<1e9)for(let k=0;k<N*N;k++){const c=cl[k];if(c===255||c===8||cf[k]!==fa||cmin(k)>=zA)continue;
+      const alt=[...FALL[c],3,4,2,1,0].map(x=>st.cat[x]).find(f=>f!==fa);if(alt!==undefined){cf[k]=alt;lowAlt++}}}
+  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried,lowAlt};
 }
 // filament of each cell; in « pièces à coller » mode, pieces smaller than minA go to the socle colour
 const WSLOPE=0.15; // above ~8.5°, water is not a lake or the sea any more
@@ -677,15 +686,47 @@ function parts(){
       const m=solid(k=>cf[k]===f,v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),()=>fl,{flatBottom:true,shrink:g2});
       if(m.I.length)out.push({name:st.fname[f]||('Filament '+(f+1)),f,m,job:'f'+f})}
     return out}
-  const skin=Math.min(st.skin,st.base-0.4),out=[];
-  out.push({name:'Socle',f:st.filS,m:solid(inside,v=>H[v]-skin,()=>0,{flatBottom:true})});
-  const cf=G.cf;
-  if(G.nbc){const m=solid(isB,top,v=>H[v]-skin);if(m.I.length)out.push({name:'Bâtiments',f:st.cat[6],m})}
-  for(let f=0;f<st.nfil;f++){const m=solid(k=>cf[k]===f&&!isB(k),v=>H[v],v=>H[v]-skin);
+  const skin=Math.min(st.skin,st.base-0.4),out=[],cf=G.cf,{N,V}=G;
+  // colours that come in by a spool change: their skin starts at their layer, the socle fills up to it
+  const clip={};for(const w of swapPlan().swaps)clip[w.to]=w.clip;
+  const sTop=new Float32Array(V*V);for(let v=0;v<V*V;v++)sTop[v]=H[v]-skin;
+  if(Object.keys(clip).length)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=j*N+i;if(cf[k]<0)continue;const f=isB(k)?st.cat[6]:cf[k];if(!(f in clip))continue;
+    for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])sTop[v]=Math.max(sTop[v],clip[f])}
+  const bot=f=>f in clip?v=>Math.max(H[v]-skin,clip[f]):v=>H[v]-skin;
+  out.push({name:'Socle',f:st.filS,m:solid(inside,v=>sTop[v],()=>0,{flatBottom:true})});
+  if(G.nbc){const m=solid(isB,top,bot(st.cat[6]));if(m.I.length)out.push({name:'Bâtiments',f:st.cat[6],m})}
+  for(let f=0;f<st.nfil;f++){const m=solid(k=>cf[k]===f&&!isB(k),v=>H[v],bot(f));
     if(m.I.length)out.push({name:st.fname[f]||('Filament '+(f+1)),f,m})}
   return out;
 }
 
+/* ---------- AMS slots shared by height (manual spool change) ---------- */
+// each colour's height range on the model, in layers; colours whose ranges do not overlap can share one slot
+function swapPlan(){
+  const used=new Set(),slotOf=Array.from({length:st.nfil},(_,f)=>f),none={slotOf,swaps:[],ok:true,need:0};
+  if(st.mode!=='ams'||!G)return none;
+  const {N,V,H,cf,bc,bv}=G,lh=st.lh,skin=Math.min(st.skin,st.base-0.4),lo=new Array(st.nfil).fill(1e9),hi=new Array(st.nfil).fill(-1e9);
+  let top=0;
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=j*N+i,f0=cf[k];if(f0<0)continue;const b=bc[k]>0,f=b?st.cat[6]:f0;used.add(f);
+    for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1]){const h=H[v];top=Math.max(top,h);lo[f]=Math.min(lo[f],h);hi[f]=Math.max(hi[f],h+(b?bv[v]:0))}}
+  used.add(st.filS);lo[st.filS]=0;hi[st.filS]=Math.max(hi[st.filS],top-skin);
+  const fs=[...used].sort((a,b)=>a-b);if(fs.length<=st.slots)return {...none,used:fs};
+  // groups of colours in one slot, each with its first and last layer
+  const first=f=>f===st.filS?0:Math.max(0,Math.floor((lo[f]-0.05)/lh));
+  let gr=fs.map(f=>({fs:[f],a:first(f),b:Math.max(0,Math.ceil(hi[f]/lh)-1)}));
+  while(gr.length>st.slots){let best=null;
+    for(const A of gr)for(const B of gr){if(A===B)continue;
+      const lastA=A.b,firstB=B.a;if(lastA<firstB){const gap=firstB-lastA;if(!best||gap>best.gap)best={A,B,gap}}}
+    if(!best)break;
+    best.A.fs.push(...best.B.fs);best.A.b=best.B.b;gr=gr.filter(g=>g!==best.B)}
+  if(gr.length>st.slots)return {...none,ok:false,need:gr.length,used:fs,altZ:st.altOn&&used.has(st.cat[8])?first(st.cat[8])*lh:null};
+  const swaps=[];gr.sort((x,y)=>Math.min(...x.fs)-Math.min(...y.fs));
+  gr.forEach((g,s)=>{g.fs.sort((a,b)=>lo[a]-lo[b]);g.fs.forEach(f=>slotOf[f]=s);
+    for(let n=1;n<g.fs.length;n++){const f=g.fs[n],L=first(f);swaps.push({slot:s,from:g.fs[n-1],to:f,L,z:(L+1)*lh,clip:L*lh})}});
+  // colours not on the model keep their own number after the used ones
+  let nx=gr.length;for(let f=0;f<st.nfil;f++)if(!used.has(f))slotOf[f]=nx++;
+  return {slotOf,swaps,ok:true,need:gr.length,used:fs,nslot:gr.length};
+}
 /* ---------- colours, bands ---------- */
 function defaults(){
   if(!st.cat||st.cat.length!==CATS.length)st.cat=CATS.map(c=>c.p.find(p=>p<st.nfil)??0);
@@ -845,6 +886,12 @@ function stats(){if(!G)return;
   $('chg').innerHTML=[`<li><span><span class="dot" style="background:${esc(st.fil[bandsSorted()[0].f])}"></span>Départ : ${esc(st.fname[bandsSorted()[0].f])}</span><span>couche 1</span></li>`]
     .concat(bl.map(b=>`<li><span><span class="dot" style="background:${esc(st.fil[b.f])}"></span>${esc(st.fname[b.f])} dès ${nf(b.a)} m</span><span>couche ${b.L+1} · Z ${nf(b.z+lh,2)} mm</span></li>`)).join('');
   $('mergeN').textContent=st.mode!=='mono'&&st.autoFil&&st.dropped&&st.dropped.length?`Pas assez de filaments : ${st.dropped.join(', ')}. Ajoutez un filament pour séparer ces couleurs.`:(st.mode==='mono'?'Sans système multicolore, les bâtiments et les hauts-fonds ne peuvent pas avoir leur propre couleur : seules les tranches d\u2019altitude changent de filament (lagon en bleu clair seulement avec les fonds marins).':'');
+  {const sp=swapPlan(),e=$('swapN');e.className='note'+(sp.ok?'':' err');
+    e.innerHTML=st.mode!=='ams'?'':!sp.ok?`${sp.used.length} couleurs pour ${st.slots} emplacements : impossible ici. Un emplacement ne peut changer de bobine que si sa première couleur est terminée avant que la suivante commence${sp.altZ!=null?` ; or ${esc(st.fname[st.cat[8]].toLowerCase())} commence à ${nf(sp.altZ,1)} mm et toutes les autres couleurs montent plus haut`:''} (il faudrait ${sp.need} emplacements). Montez l’altitude des sommets, réduisez le nombre de couleurs ou ajoutez un emplacement.`
+      :!sp.swaps.length?`${sp.used?sp.used.length:st.nfil} couleur${(sp.used||[]).length>1?'s':''} pour ${st.slots} emplacements : tout passe par l’AMS, sans changement à la main.`
+      :`${sp.used.length} couleurs pour ${st.slots} emplacements : l’AMS fait les couleurs mélangées, et ${sp.swaps.length===1?'une couleur arrive':sp.swaps.length+' couleurs arrivent'} par changement de bobine à la main, car ${sp.swaps.length===1?'elle ne se trouve':'elles ne se trouvent'} qu’au-dessus d’une hauteur où l’ancienne couleur n’est plus utilisée. L’imprimante se met en pause à la bonne couche (enregistré dans le 3MF) :<ul class="chg">`+
+        sp.swaps.map(w=>`<li><span><span class="dot" style="background:${esc(st.fil[w.to])}"></span>Emplacement ${w.slot+1} : retirer ${esc(st.fname[w.from])}, mettre ${esc(st.fname[w.to])}</span><span>couche ${w.L+1} · Z ${nf(w.z,2)} mm</span></li>`).join('')+
+        `</ul>${G.lowAlt&&sp.swaps.some(w=>w.to===st.cat[8])?`Sous l’altitude des sommets, la roche et la terre prennent une autre couleur (${nf(G.lowAlt)} cellules), puisque l’emplacement porte encore l’ancienne bobine. `:''}Dans le logiciel d’impression, l’emplacement garde la couleur de départ : vérifiez les volumes de purge si la nouvelle couleur est plus claire.`}
   if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),pc=Object.entries(G.pieces).map(([f,n])=>`${n} ${st.fname[f].toLowerCase()}`);
     $('kitN').textContent=`À imprimer : le socle (${st.fname[st.filS].toLowerCase()}) puis ${pc.length?pc.join(', '):'aucune pièce'} pièce${Object.values(G.pieces).reduce((a,b)=>a+b,0)>1?'s':''}. `+
       (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm² (de 1,5 mm au plus) pour rester visible${G.grown>1?'s':''}. `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'prennent':'prend'} la couleur qui l’entoure. `:'')+
@@ -898,7 +945,7 @@ function mark(){
     :st.mode==='ams'
     ?`Chaque zone du terrain reçoit son filament : le ${p.ms||'système multicolore'} change de couleur à l'intérieur d'une même couche. Seule une peau en surface est colorée, pour limiter les purges.`
     :`Une seule buse, un filament à la fois : la couleur change par tranches d'altitude, avec une pause à la bonne couche pour changer de bobine.`;
-  $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode!=='ams';$('kitBox').hidden=st.mode!=='kit';
+  $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode!=='ams';$('kitBox').hidden=st.mode!=='kit';$('slotBox').hidden=st.mode!=='ams';
 }
 for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD']){
   const el=$(id);el.value=st[id];$(id+'V').textContent=fmt[id+'V'](st[id]);
@@ -907,8 +954,8 @@ for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT',
 $('prn').innerHTML=PRN.map(p=>`<option value="${p.id}">${esc(p.n)}</option>`).join('');
 $('prn').value=st.prn;
 $('prn').onchange=()=>{const p=PRN.find(x=>x.id===$('prn').value);st.prn=p.id;st.bx=p.x;st.by=p.y;st.bz=p.z;
-  if(!p.ms){if(st.mode==='ams')st.mode='kit'}else{st.nfil=Math.max(st.nfil,p.sl)}
-  for(const k of ['bx','by','bz'])$(k).value=st[k];$('nfil').value=st.nfil;mark();uiColors();redraw();save()};
+  if(!p.ms){if(st.mode==='ams')st.mode='kit'}else{st.slots=p.sl;st.nfil=Math.max(st.nfil,p.sl)}
+  for(const k of ['bx','by','bz'])$(k).value=st[k];$('nfil').value=st.nfil;$('slots').value=st.slots;mark();uiColors();redraw();save()};
 for(const k of ['bx','by','bz']){$(k).value=st[k];$(k).onchange=()=>{st[k]=Math.max(50,+$(k).value||st[k]);stats();save()}}
 function lhOpts(){const n=st.noz,o=[.25,.4,.5,.6,.75].map(f=>Math.round(n*f*100)/100).filter((v,i,a)=>v>=.04&&a.indexOf(v)===i);
   if(!o.includes(st.lh))st.lh=o.reduce((a,b)=>Math.abs(b-n/2)<Math.abs(a-n/2)?b:a);
@@ -917,7 +964,8 @@ $('noz').value=st.noz;lhOpts();$('prec').value=st.prec;
 $('noz').onchange=()=>{st.noz=+$('noz').value;lhOpts();redraw();save()};
 $('lh').onchange=()=>{st.lh=+$('lh').value;redraw();save()};
 $('prec').onchange=()=>{st.prec=+$('prec').value;redraw();dirty();save()};
-$('nfil').value=st.nfil;
+$('nfil').value=st.nfil;$('slots').value=st.slots;
+$('slots').onchange=()=>{st.slots=Math.max(1,Math.min(16,Math.round(+$('slots').value)||1));$('slots').value=st.slots;redraw();save()};
 $('nfil').onchange=()=>{st.nfil=Math.max(1,Math.min(16,Math.round(+$('nfil').value)||1));$('nfil').value=st.nfil;defaults();if(st.autoFil){redraw();autoAssign()}uiColors();redraw();save()};
 function opts(sel){return Array.from({length:st.nfil},(_,f)=>`<option value="${f}"${f===sel?' selected':''}>${f+1}. ${esc(st.fname[f])}</option>`).join('')}
 function uiColors(){
@@ -1118,7 +1166,8 @@ async function make3MF(ps){
   put(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${name}</metadata><metadata name="Application">Atelier relief 3D</metadata><resources>${mats}`);
   ps.forEach((p,i)=>{put(`<object id="${i+2}" type="model" name="${esc(p.name)}" pid="1" pindex="${p.f}">`);meshXML(p.m,put);put('</object>')});
   put(`<object id="${pid}" type="model" name="${name}"><components>${ps.map((p,i)=>`<component objectid="${i+2}"/>`).join('')}</components></object></resources><build><item objectid="${pid}" transform="1 0 0 0 1 0 0 0 1 ${cx} ${cy} 0"/></build></model>`);
-  const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="${pid}"><metadata key="name" value="${name}"/><metadata key="extruder" value="${ps[0].f+1}"/>${ps.map((p,i)=>`<part id="${i+2}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${p.f+1}"/></part>`).join('')}</object></config>`;
+  const sp=st.mode==='ams'?swapPlan():{slotOf:Array.from({length:st.nfil},(_,f)=>f),swaps:[],ok:true},ex=f=>(sp.ok?sp.slotOf[f]:f)+1;
+  const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="${pid}"><metadata key="name" value="${name}"/><metadata key="extruder" value="${ex(ps[0].f)}"/>${ps.map((p,i)=>`<part id="${i+2}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${ex(p.f)}"/></part>`).join('')}</object></config>`;
   const files=[
     {name:'[Content_Types].xml',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/><Default Extension="xml" ContentType="text/xml"/></Types>')},
     {name:'_rels/.rels',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')},
@@ -1128,6 +1177,9 @@ async function make3MF(ps){
     const codes=bl.map(b=>`<code print_z="${(b.z+lh).toFixed(2)}" type="0" extruder="1" color="${st.fil[b.f].toUpperCase()}" extra="" gcode="M600"/>`).join('');
     files.push({name:'Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_print_z>${codes}<mode value="SingleExtruder"/></custom_gcodes_per_print_z>`)});
     files.push({name:'Metadata/custom_gcode_per_layer.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_layer><plate><plate_info id="1"/>${bl.map(b=>`<layer top_z="${(b.z+lh).toFixed(2)}" type="0" extruder="1" color="${st.fil[b.f].toUpperCase()}" extra="" gcode="M600"/>`).join('')}<mode value="SingleExtruder"/></plate></custom_gcodes_per_layer>`)})}
+  if(st.mode==='ams'&&sp.ok&&sp.swaps.length){const txt=w=>esc(`Emplacement ${w.slot+1} : retirer ${st.fname[w.from]}, mettre ${st.fname[w.to]}`);
+    files.push({name:'Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_print_z>${sp.swaps.map(w=>`<code print_z="${w.z.toFixed(2)}" type="1" extruder="${w.slot+1}" color="" extra="${txt(w)}" gcode="M601"/>`).join('')}<mode value="MultiAsSingle"/></custom_gcodes_per_print_z>`)});
+    files.push({name:'Metadata/custom_gcode_per_layer.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_layer><plate><plate_info id="1"/>${sp.swaps.map(w=>`<layer top_z="${w.z.toFixed(2)}" type="1" extruder="${w.slot+1}" color="" extra="${txt(w)}" gcode="M400 U1"/>`).join('')}<mode value="MultiAsSingle"/></plate></custom_gcodes_per_layer>`)})}
   return {blob:await zip(files),n:ps.length};
 }
 let dl=null;
