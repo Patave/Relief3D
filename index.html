@@ -149,6 +149,11 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div><label for="dem">Relief</label><select id="dem"><option value="mnt">Sol nu</option><option value="mns">Avec bâtiments et arbres</option></select></div>
       </div>
       <label class="check"><input type="checkbox" id="urban"> Colorer les zones urbaines entières, pas seulement les bâtiments</label>
+      <div class="row">
+        <div><label for="roads">Routes</label><select id="roads"><option value="off">Aucune</option><option value="main">Routes principales</option><option value="all">Toutes les routes et chemins</option></select></div>
+        <div><label for="roadW">Largeur imprimée minimale <span class="val" id="roadWV"></span></label><input type="range" id="roadW" min="0.4" max="2" step="0.1" value="0.6"></div>
+      </div>
+      <p class="note" id="roadN"></p>
       <button class="main" id="load" style="margin-top:14px">Créer la maquette</button>
       <p class="note" id="net">En France et outre-mer : relief RGE ALTI, BD TOPO et photos aériennes de l’IGN (cartes.gouv.fr). Ailleurs : Terrain Tiles (AWS) et OpenStreetMap.</p>
     </section>
@@ -313,11 +318,12 @@ const CATS=[
  {n:'Eau',p:[4,1]},
  {n:'Bâtiments',p:[5,1]},
  {n:'Haut-fond, récif, lagon',p:[4,1]},
- {n:'Altitude (sommets)',p:[3,1]}];
+ {n:'Altitude (sommets)',p:[3,1]},
+ {n:'Routes',p:[11,5]}];
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
-  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,socleMan:false,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
+  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,socleMan:false,roads:'main',roadW:0.6,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
   cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());if(st.mode==='mono')st.mode='ams';
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
@@ -365,7 +371,7 @@ function wfsURL(type,lat,lon,wkm,extra){const R=Math.PI/180,hw=wkm*500,dla=hw/11
   return `https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:${type}&BBOX=${(lat-dla).toFixed(6)},${(lon-dlo).toFixed(6)},${(lat+dla).toFixed(6)},${(lon+dlo).toFixed(6)},urn:ogc:def:crs:EPSG::4326${extra}`}
 async function wfsCount(type,lat,lon,wkm){const t=await (await tf(wfsURL(type,lat,lon,wkm,'&RESULTTYPE=hits'))).text();const m=t.match(/numberMatched="(\d+)"/);return m?+m[1]:0}
 async function wfs(type,lat,lon,wkm,props,max,onPage){
-  const page=start=>tf(wfsURL(type,lat,lon,wkm,`&SRSNAME=CRS:84&OUTPUTFORMAT=application/json&COUNT=5000&STARTINDEX=${start}`)).then(r=>{if(!r.ok)throw new Error('wfs');return r.json()});
+  const page=start=>tf(wfsURL(type,lat,lon,wkm,`&SRSNAME=CRS:84&OUTPUTFORMAT=application/json&COUNT=5000&STARTINDEX=${start}${props?'&PROPERTYNAME='+props:''}`)).then(r=>{if(!r.ok)throw new Error('wfs');return r.json()});
   const first=await page(0),out=[...first.features],total=Math.min(max,first.numberMatched||first.features.length);
   const starts=[];for(let s0=5000;s0<total;s0+=5000)starts.push(s0);
   for(let i=0;i<starts.length;i+=4){const rs=await Promise.all(starts.slice(i,i+4).map(page));for(const r of rs)out.push(...r.features);onPage&&onPage(out.length,total)}
@@ -385,7 +391,15 @@ async function fetchBDTOPO(lat,lon,wkm,n,c,onStep,bh){
   if(!st.urban){onStep('bâtiments');nb=await wfsCount('batiment',lat,lon,wkm).catch(()=>0);many=nb>25000}
   if(st.urban||many){onStep('zones habitées');for(const f of await wfs('zone_d_habitation',lat,lon,wkm,'',20000))list.push({cls:6,pr:8,segs:seg(f)});nb=0}
   else if(nb){const b=await wfs('batiment',lat,lon,wkm,'',25000,(k,t)=>onStep(`bâtiments ${nf(k)} / ${nf(t)}`));nb=b.length;for(const f of b){const p=f.properties||{};list.push({cls:6,pr:9,segs:seg(f),h:+p.hauteur>0?+p.hauteur:+p.nombre_d_etages>0?3*p.nombre_d_etages:BDEF})}}
-  rasterize(list,n,c,bh);return {zones:list.length,nb,many};
+  rasterize(list,n,c,bh);
+  // roads (lines): importance 1 (motorways) to 5 (small roads, tracks); paths (6) and tunnels left out
+  onStep('routes');let roads=[];
+  try{const rs=await wfs('troncon_de_route',lat,lon,wkm,'importance,largeur_de_chaussee,position_par_rapport_au_sol,geometrie',30000,(k,t)=>onStep(`routes ${nf(k)} / ${nf(t)}`));
+    for(const f of rs){const p=f.properties||{},imp=+p.importance||6;if(imp>5||+p.position_par_rapport_au_sol<0||!f.geometry)continue;
+      const ls=f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.type==='MultiLineString'?f.geometry.coordinates:[];
+      for(const l of ls)roads.push({imp,w:+p.largeur_de_chaussee>0?+p.largeur_de_chaussee:imp<=2?8:imp<=4?6:4,pts:l.map(q=>[gx(q[0]),gy(q[1])])})}}
+  catch(e){roads=null}
+  return {zones:list.length,nb,many,roads};
 }
 const BDEF=6; // m, when a building has no height
 function rasterize(list,n,c,bh){
@@ -447,13 +461,17 @@ async function fetchOSM(lat,lon,wkm,n,c,bh){
   const bb=`(${(lat-dla).toFixed(5)},${(lon-dlo).toFixed(5)},${(lat+dla).toFixed(5)},${(lon+dlo).toFixed(5)})`;
   const lu='["landuse"~"^(forest|meadow|grass|village_green|orchard|vineyard|allotments|farmland|farmyard|quarry|construction|brownfield|reservoir|basin|residential|industrial|commercial|retail)$"]';
   const na='["natural"~"^(glacier|bare_rock|scree|shingle|rock|stone|sand|beach|wood|scrub|heath|grassland|fell|tundra|water|wetland)$"]';
-  const q=`[out:json][timeout:90];(way${lu}${bb};relation${lu}${bb};way${na}${bb};relation${na}${bb};way["waterway"="riverbank"]${bb};${wkm<=20?`way["building"]${bb};`:''});out geom;`;
+  const hwy='motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link'+(wkm<=20?'|unclassified|residential|track|service|living_street':'');
+  const q=`[out:json][timeout:90];(way${lu}${bb};relation${lu}${bb};way${na}${bb};relation${na}${bb};way["waterway"="riverbank"]${bb};${wkm<=20?`way["building"]${bb};`:''}way["highway"~"^(${hwy})$"]${bb};);out geom;`;
   const r=await tf('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});
   if(!r.ok)throw new Error('osm');
-  const js=await r.json(),list=[];
+  const js=await r.json(),list=[],roads=[];
   const gx=lo=>((lo-lon)*111320*Math.cos(lat*R)/(wkm*1000)+.5)*(n-1),gy=la=>(.5-(la-lat)*111320/(wkm*1000))*(n-1);
   for(const el of js.elements){
-    const tg=el.tags||{};let rule=null;
+    const tg=el.tags||{};
+    if(tg.highway&&el.type==='way'&&el.geometry){if(tg.tunnel&&tg.tunnel!=='no')continue;const imp=/^(motorway|trunk)/.test(tg.highway)?1:/^primary/.test(tg.highway)?2:/^(secondary|tertiary)/.test(tg.highway)?3:5;
+      roads.push({imp,w:parseFloat(tg.width)>0?parseFloat(tg.width):imp<=2?8:imp<=3?6:4,pts:el.geometry.map(q=>[gx(q.lon),gy(q.lat)])});continue}
+    let rule=null;
     for(const ru of OSMRULE){if(ru[4]==='urban'&&!st.urban)continue;if(tg[ru[0]]&&ru[1].test(tg[ru[0]])&&(!rule||ru[3]>rule[3]))rule=ru}
     if(!rule)continue;
     const rings=[];
@@ -463,7 +481,7 @@ async function fetchOSM(lat,lon,wkm,n,c,bh){
     if(rings.length)list.push({cls:rule[2],pr:rule[3],h:hh,segs:rings.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))});
   }
   rasterize(list,n,c,bh);
-  return list.length;
+  return {k:list.length,roads};
 }
 
 /* ---------- sampling ---------- */
@@ -510,10 +528,10 @@ function buildGrid(){
       if(c===5&&sAt(xn,yn)>=st.reefT)c=7;
       else if(st.altOn&&c>=1&&c<=4&&hAt(xn,yn)>=st.alt)c=8;
       cl[j*N+i]=c}}
-  const iters=st.smooth*Math.max(1,Math.round(.6/step));for(let it=0;it<iters;it++){const o=cl.slice(),cnt=new Uint8Array(9);
+  const iters=st.smooth*Math.max(1,Math.round(.6/step));for(let it=0;it<iters;it++){const o=cl.slice(),cnt=new Uint8Array(CATS.length);
     for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k2=j*N+i;if(o[k2]===255)continue;cnt.fill(0);
       for(let b=-1;b<=1;b++)for(let a=-1;a<=1;a++){const ii=i+a,jj=j+b;if(ii<0||jj<0||ii>=N||jj>=N)continue;const v=o[jj*N+ii];if(v!==255)cnt[v]++}
-      let best=o[k2];for(let v=0;v<9;v++)if(cnt[v]>cnt[best])best=v;if(cnt[o[k2]]<=2)cl[k2]=best}}
+      let best=o[k2];for(let v=0;v<CATS.length;v++)if(cnt[v]>cnt[best])best=v;if(cnt[o[k2]]<=2)cl[k2]=best}}
   // water is flat: a water cell on a slope (coarse outline, smoothing) takes the land colour around it
   let dried=0;{const cm=wm/N,isW=c=>c===5||c===7,bad=[],mark=new Uint8Array(N*N);
     for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k2=j*N+i;if(!isW(cl[k2]))continue;
@@ -523,12 +541,23 @@ function buildGrid(){
       if(sl>WSLOPE){bad.push(k2);mark[k2]=1}}
     dried=bad.length;let todo=bad;
     for(let pass=0;pass<60&&todo.length;pass++){const nx=[],upd=[];
-      for(const k2 of todo){const i=k2%N,j=(k2-i)/N,cnt=new Uint16Array(9);let bn=0,best=-1;
+      for(const k2 of todo){const i=k2%N,j=(k2-i)/N,cnt=new Uint16Array(CATS.length);let bn=0,best=-1;
         for(let b=-1;b<=1;b++)for(let a=-1;a<=1;a++){const ii=i+a,jj=j+b;if(ii<0||jj<0||ii>=N||jj>=N)continue;const k3=jj*N+ii,v=cl[k3];
           if(v===255||isW(v)||mark[k3])continue;if(++cnt[v]>bn){bn=cnt[v];best=v}}
         if(best<0)nx.push(k2);else upd.push([k2,best])}
       if(!upd.length)break;for(const [k2,v] of upd){cl[k2]=v;mark[k2]=0}todo=nx}
     for(const k2 of todo){const i=k2%N,j=(k2-i)/N,h=(E[j*V+i]+E[(j+1)*V+i+1])/2;cl[k2]=st.altOn&&h>=st.alt?8:3}}
+  // roads: drawn on the land (never on water or buildings), at their real width or at least the chosen printed width
+  let nroad=0;if(st.roads!=='off'&&T.roads){const n=T.n,c=st.crop/100,a=st.rot*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a),mmPerM=st.size/wm,maxImp=st.roads==='all'?5:4;
+    const toCell=q=>{const xr=q[0]/(n-1)*2-1,yr=1-q[1]/(n-1)*2,x=(xr*ca+yr*sa)/c,y=(-xr*sa+yr*ca)/c;return [(x+1)/2*N,(1-y)/2*N]};
+    const paint=new Uint8Array(N*N);
+    for(const r of T.roads){if(r.imp>maxImp)continue;const hw=Math.max(.5,Math.max(st.roadW,r.w*mmPerM)/2/step),P=r.pts.map(toCell);
+      for(let s2=0;s2+1<P.length;s2++){const [x0,y0]=P[s2],[x1,y1]=P[s2+1],dx=x1-x0,dy=y1-y0,L2=dx*dx+dy*dy;
+        const i0=Math.max(0,Math.floor(Math.min(x0,x1)-hw)),i1=Math.min(N-1,Math.ceil(Math.max(x0,x1)+hw)),j0=Math.max(0,Math.floor(Math.min(y0,y1)-hw)),j1=Math.min(N-1,Math.ceil(Math.max(y0,y1)+hw));
+        if(i0>i1||j0>j1)continue;
+        for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const px=i+.5,py=j+.5;let t=L2>0?((px-x0)*dx+(py-y0)*dy)/L2:0;t=Math.max(0,Math.min(1,t));
+          const ex=px-(x0+t*dx),ey=py-(y0+t*dy);if(ex*ex+ey*ey<=hw*hw)paint[j*N+i]=1}}}
+    for(let k2=0;k2<N*N;k2++){if(!paint[k2])continue;const c0=cl[k2];if(c0===255||c0===5||c0===7||c0===6)continue;cl[k2]=9;nroad++}}
   for(let v=0;v<V*V;v++)H[v]=st.base+(E[v]-mn)*k;
   // sea / land per vertex: a vertex is sea when every cell around it is sea
   const isSea=c=>c===5||c===7,seaV=new Uint8Array(V*V),landV=new Uint8Array(V*V);
@@ -564,7 +593,7 @@ function buildGrid(){
     for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])bv[v]=Math.max(bv[v],mm)}
   let hmax=0;for(let v=0;v<V*V;v++)hmax=Math.max(hmax,H[v]+bv[v]);
   const {cf,pieces,merged,grown}=cellFil(cl,N,step);
-  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried};
+  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried,nroad};
 }
 // plate (one print, one 3MF) of each filament in « pièces à coller » mode; the fond's plate is the socle
 function plOf(f){const p=st.plates&&st.plates[f];if(p>=1)return p;if(f===st.filS)return 1;let n=1;for(let g=0;g<=f;g++)if(g!==st.filS)n++;return n}
@@ -770,13 +799,13 @@ function defaults(){
 }
 // colour groups: [categories, colour, name, importance]
 const GRP=[[[0],'#f2f2ef','Blanc neige',3],[[1],'#8b8e90','Gris roche',1],[[2],'#a07850','Brun terre',.5],[[3,4],'#3f8a3a','Vert végétation',1.5],
-  [[5],'#1d4f9c','Bleu mer',4],[[6],'#1f1f1f','Noir bâtiments',4],[[7],'#7fd0e6','Bleu clair lagon',4],[[8],'#7a5230','Marron altitude',3]];
+  [[5],'#1d4f9c','Bleu mer',4],[[6],'#1f1f1f','Noir bâtiments',4],[[7],'#7fd0e6','Bleu clair lagon',4],[[8],'#7a5230','Marron altitude',3],[[9],'#f2c230','Jaune routes',6]];
 // colour styles: one colour per group of GRP
-const PAL={lagon:null,ile:['#f4f4f1','#7c7f83','#a8946f','#79c14f','#bcdfea','#3b3b3b','#e3f2f6','#f4f4f1']};
+const PAL={lagon:null,ile:['#f4f4f1','#7c7f83','#a8946f','#79c14f','#bcdfea','#3b3b3b','#e3f2f6','#f4f4f1','#e9c46a']};
 const grpCol=g=>(PAL[st.pal]||[])[g]||GRP[g][1];
-const FALL=[[1,8],[8,2,0],[8,3],[2],[3],[7,1],[1,8,2],[5],[2,1,3]];
+const FALL=[[1,8],[8,2,0],[8,3],[2],[3],[7,1],[1,8,2],[5],[2,1,3],[6,2,1]];
 const grpOf=c=>GRP.findIndex(g=>g[0].includes(c));
-function shares(){const cnt=new Array(9).fill(0);let t=0;for(const c of G.cl)if(c!==255){cnt[c]++;t++}return cnt.map(v=>v/Math.max(1,t))}
+function shares(){const cnt=new Array(CATS.length).fill(0);let t=0;for(const c of G.cl)if(c!==255){cnt[c]++;t++}return cnt.map(v=>v/Math.max(1,t))}
 function autoAssign(){
   const sh=shares(),gs=GRP.map(g=>g[0].reduce((a,c)=>a+sh[c],0));
   const nT=st.socleOwn?Math.max(1,st.nfil-1):st.nfil; // a separate socle bobine is the last filament
@@ -914,7 +943,7 @@ function paint(){ // colours only
     const colOf=f=>cache[f]||(cache[f]=new THREE.Color(st.fil[f]));
     for(let n=0;n<cells.length;n++){const k=cells[n];if(mono)c.setRGB(1,1,1);else c.copy(colOf(k<=-2?-2-k:k<0?st.filS:G.cf[k]<0?st.filS:G.cf[k]));ca.setXYZ(n,c.r,c.g,c.b)}
     ca.needsUpdate=true}bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);
-  plaque();light();stats();legend();visUI();socleNote();updView();
+  plaque();light();stats();legend();visUI();socleNote();roadNote();updView();
 }
 function plaque(){if(!T.g)return;
   if(plq){scene.remove(plq);plq.geometry.dispose();plq.material.forEach(m=>m.map&&m.map.dispose())}
@@ -964,7 +993,7 @@ function stats(){if(!G)return;
     ?`Hauteur réelle de chaque bâtiment (BD TOPO ou OpenStreetMap), à l’échelle de la maquette puis multipliée par ${nf(st.bld,1)} : un bâtiment de 10 m fait ${nf(Math.max(2*lh,10*k*st.bld),2)} mm (au moins deux couches). Murs et toit dans la couleur des bâtiments. ${G.nbc?'':'Aucun bâtiment dans ce cadre.'}`
     :'Bâtiments à plat : seule leur couleur apparaît.';
   // category shares and change list
-  const cnt=new Array(9).fill(0);let tot=0;for(const c of G.cl)if(c!==255){cnt[c]++;tot++}
+  const cnt=new Array(CATS.length).fill(0);let tot=0;for(const c of G.cl)if(c!==255){cnt[c]++;tot++}
   document.querySelectorAll('.cat .pct').forEach((e,i)=>e.textContent=nf(cnt[i]/tot*100,0)+' %');
   const bl=bandLayers();
   $('chg').innerHTML=[`<li><span><span class="dot" style="background:${esc(st.fil[bandsSorted()[0].f])}"></span>Départ : ${esc(st.fname[bandsSorted()[0].f])}</span><span>couche 1</span></li>`]
@@ -1047,6 +1076,10 @@ $('prec').onchange=()=>{st.prec=+$('prec').value;redraw();dirty();save()};
 $('nfil').value=st.nfil;
 $('nfil').onchange=()=>{st.nfil=Math.max(1,Math.min(16,Math.round(+$('nfil').value)||1));$('nfil').value=st.nfil;defaults();if(st.autoFil){redraw();autoAssign()}uiColors();redraw();save()};
 function opts(sel){return Array.from({length:st.nfil},(_,f)=>`<option value="${f}"${f===sel?' selected':''}>${f+1}. ${esc(st.fname[f])}</option>`).join('')}
+function roadNote(){const n=$('roadN');if(!G||st.roads==='off'){n.textContent='';return}
+  if(!T.roads){n.textContent='Routes : rechargez la maquette depuis l’onglet carte pour les télécharger.';return}
+  const wm=T.w*1000*st.crop/100,r6=6*st.size/wm;
+  n.textContent=`${nf(G.nroad/(G.N*G.N)*100,1)} % de la surface en routes. À cette échelle, une route de 6 m ferait ${nf(r6,2)} mm : elle est élargie à ${nf(Math.max(st.roadW,r6),1)} mm pour s’imprimer. Les routes ne passent pas sur l’eau ni sur les bâtiments.`}
 function socleNote(){const show=st.socleOwn&&st.mode==='ams';$('socleManL').hidden=!show;const n=$('socleManN'),on=show&&st.socleMan&&G;
   n.hidden=!on;if(!on)return;const sn=st.fname[st.filS],fl=Math.min(st.floor,st.base-0.6),L=Math.round(fl/st.lh);
   n.innerHTML=`${st.nfil-1} couleurs dans l’AMS (filaments 1 à ${st.nfil-1}), et « ${esc(sn)} » en filament ${st.nfil}, sur la bobine externe chargée à la main (« Ext » dans Bambu Studio et Bambu Handy). Il ne sert que pour le socle : couches 1 à ${L} (jusqu’à ${nf(fl,2)} mm), jamais au-dessus.<br>
@@ -1086,6 +1119,9 @@ $('lay').checked=st.lay;$('lay').onchange=()=>{st.lay=$('lay').checked;redraw();
 $('plq').checked=st.plq;$('plq').onchange=()=>{st.plq=$('plq').checked;plaque();save()};
 $('src').value=st.src;$('dem').value=st.dem;$('src').onchange=()=>{st.src=$('src').value;save()};$('dem').onchange=()=>{st.dem=$('dem').value;save()};
 $('urban').checked=st.urban;$('urban').onchange=()=>{st.urban=$('urban').checked;save()};
+$('roads').value=st.roads;$('roadW').value=st.roadW;$('roadWV').textContent=nf(st.roadW,1)+' mm';
+$('roads').onchange=()=>{st.roads=$('roads').value;save();if(T.g){redraw();if(st.autoFil){autoAssign();redraw()}uiColors()}};
+$('roadW').oninput=()=>{st.roadW=+$('roadW').value;$('roadWV').textContent=nf(st.roadW,1)+' mm';clearTimeout($('roadW').t);$('roadW').t=setTimeout(()=>{save();if(T.g)redraw()},250)};
 for(const id of ['t1','t2'])$(id).oninput=()=>plaque();
 
 /* ---------- map and frame ---------- */
@@ -1168,18 +1204,19 @@ async function loadHere(){
      if(z0>n*n*.01){try{bz.textContent='Chargement des profondeurs de la mer…';const b=await fetchTerrain(la,lo,w,n,10);let nd=0;
        for(let k=0;k<n*n;k++)if(g[k]>-0.05&&g[k]<0.05&&b[k]<-0.5){g[k]=b[k];nd++}if(nd)msg.push('profondeurs de la mer : bathymétrie mondiale')}catch(e){}}}
   }catch(e){bz.classList.remove('on');net.className='note err';net.textContent='Impossible de télécharger les altitudes depuis cette page. Ouvrez la version locale du fichier dans votre navigateur, avec une connexion internet.';return}
-  const c=coverRules(g,n,w),bh=new Float32Array(n*n);
+  const c=coverRules(g,n,w),bh=new Float32Array(n*n);let roads=null;
   try{
-    if(ign){const r=await fetchBDTOPO(la,lo,w,n,c,t=>bz.textContent=`Chargement de la BD TOPO de l’IGN : ${t}…`,bh);
+    if(ign){const r=await fetchBDTOPO(la,lo,w,n,c,t=>bz.textContent=`Chargement de la BD TOPO de l’IGN : ${t}…`,bh);roads=r.roads;
       msg.push(`occupation du sol BD TOPO (${nf(r.zones)} zones${r.nb?', dont '+nf(r.nb)+' bâtiments':''})`);if(r.many)msg.push('trop de bâtiments pour cette taille de cadre : zones habitées colorées entières')}
-    else{bz.textContent='Chargement de l’occupation du sol (OpenStreetMap)…';const k=await fetchOSM(la,lo,w,n,c,bh);msg.push(`occupation du sol OpenStreetMap (${nf(k)} zones)`)}
+    else{bz.textContent='Chargement de l’occupation du sol (OpenStreetMap)…';const r=await fetchOSM(la,lo,w,n,c,bh);roads=r.roads;msg.push(`occupation du sol OpenStreetMap (${nf(r.k)} zones)`)}
+    if(roads)msg.push(`${nf(roads.length)} tronçons de route`)
     msg.push('roche estimée d’après la pente')}
   catch(e){msg.push('occupation du sol indisponible : zones estimées d’après la pente seulement')}
   for(let k=0;k<n*n;k++)if(g[k]<0.3){c[k]=5;bh[k]=0}
   const sc=depthScore(g);let photo=false;
   if(ign&&sc.some(v=>v>0)){bz.textContent='Lecture des hauts-fonds sur les photos aériennes IGN…';try{photo=await orthoScore(la,lo,w,n,g,sc);if(photo)msg.push('hauts-fonds lus sur les photos aériennes')}catch(e){}}
   const name=st.place||'Mon relief';
-  setTerrain({s:sc,photo,g,c,bh,mns:st.dem==='mns',n,lat:la,lon:lo,w,frame:fw,name,sub:`${dms(la,'N','S')} · ${dms(lo,'E','O')} · cadre de ${nf(fw,1)} km`});mark();
+  setTerrain({s:sc,photo,g,c,bh,roads,mns:st.dem==='mns',n,lat:la,lon:lo,w,frame:fw,name,sub:`${dms(la,'N','S')} · ${dms(lo,'E','O')} · cadre de ${nf(fw,1)} km`});mark();
   net.className='note';net.textContent=msg.join(' · ')+'.';
   bz.classList.remove('on');document.querySelector('.tabs [data-v="3d"]').disabled=false;view('3d');fit();dirty();
 }
