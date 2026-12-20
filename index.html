@@ -212,6 +212,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div id="cats"></div>
         <label for="filS">Couleur du socle (les premières couches)</label><select id="filS"></select>
         <label class="check"><input type="checkbox" id="socleOwn"> Socle dans une bobine à part (par exemple noir, moins de warping que le bleu)</label>
+        <label class="check" id="socleManL"><input type="checkbox" id="socleMan"> Bobine du socle chargée à la main sur la bobine externe (AMS plein)</label>
+        <div class="note" id="socleManN"></div>
         <div id="skinBox"><label for="skin">Épaisseur de la peau colorée <span class="val" id="skinV"></span></label>
         <input type="range" id="skin" min="0.4" max="3" step="0.2" value="1.2"></div>
         <label for="floor">Épaisseur du fond <span class="val" id="floorV"></span></label>
@@ -315,7 +317,7 @@ const CATS=[
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
-  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
+  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,socleMan:false,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
   cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());if(st.mode==='mono')st.mode='ams';
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
@@ -716,7 +718,7 @@ function strataPlan(cfA){const {H,cl,E,N,V}=G,cf=cfA||G.cf,lh=st.lh,NN=N*N,cid=n
 // the colours of one cell's column, from the floor up: [[filament, bottom, top], …], the last one up to the surface
 function strataStack(plan,k){const c=plan.cid[k];if(c<0)return [];const out=[];let C=plan.comps[c],hi=null;
   for(let g=0;C&&g<60;g++){out.push([C.f,C.z,hi]);hi=C.z;C=C.under>=0?plan.comps[C.under]:null}
-  if(hi>plan.fl+1e-6)out.push([st.filS,plan.fl,hi]);return out.reverse()}
+  if(hi>plan.fl+1e-6)out.push([shareOn()?(shareCol(plan.comps)??st.filS):st.filS,plan.fl,hi]);return out.reverse()}
 function parts(){
   const {H,cl}=G,inside=k=>cl[k]!==255;
   const {bc,bv}=G,isB=k=>bc[k]>0,top=v=>H[v]+bv[v];
@@ -732,12 +734,14 @@ function parts(){
   // the sea never rises above sea level (a water cell touching the land would slope up to it); lakes keep their height
   const Hs=st.base+(0-G.mn)*G.k,sea=k=>{if(cl[k]===7)return true;if(cl[k]!==5)return false;const i=k%N,j=(k-i)/N;return Math.min(E[j*V+i],E[j*V+i+1],E[(j+1)*V+i],E[(j+1)*V+i+1])<=0.5};
   function strata(){const NN=N*N,{comps,colAt,bandLo}=strataPlan(cf);
+    // pillars above the socle: in the socle colour, or (socle bobine changed by hand) in the colour that takes its slot after the pause
+    const pf=shareOn()?(shareCol(comps)??st.filS):st.filS;
     // slabs: under each area, the chain of lower colours down to the floor
     const groups=new Map(),add=(key,f,zlo,zhi,topF,k)=>{let g=groups.get(key);if(!g){g={f,zlo,zhi,topF,cells:[],box:[N,0,N,0],rep:k};groups.set(key,g)}
       g.cells.push(k);const i=k%N,j=(k-i)/N;if(i<g.box[0])g.box[0]=i;if(i>g.box[1])g.box[1]=i;if(j<g.box[2])g.box[2]=j;if(j>g.box[3])g.box[3]=j};
     comps.forEach((c,n)=>{for(const k of c.cells){add(`t|${c.f}|${c.z}|${c.sea?1:0}|${kit?c.under:''}`,c.f,c.z,null,c.sea?'sea':'land',k);
       let hi=c.z,u=c.under,guard=0;while(u>=0&&guard++<50){const U=comps[u];add(`s|${U.f}|${U.z}|${hi}|${kit?U.under:''}`,U.f,U.z,hi,null,k);hi=U.z;u=U.under}
-      if(hi>fl+1e-6)add(`s|${st.filS}|${fl}|${hi}|pilier`,st.filS,fl,hi,null,k)}}); // no lower neighbour: a pillar of the socle colour
+      if(hi>fl+1e-6)add(`s|${pf}|${fl}|${hi}|pilier`,pf,fl,hi,null,k)}}); // no lower neighbour: a pillar of the socle colour
     G.strataInfo=comps.map(c=>[c.f,+c.z.toFixed(2),c.cells.length,c.sea?1:0]);
     const out=[{name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true,flatTop:true}),job:'p'+P0}],byF={};
     const m=new Uint8Array(NN),mk=k=>m[k]===1;
@@ -910,7 +914,7 @@ function paint(){ // colours only
     const colOf=f=>cache[f]||(cache[f]=new THREE.Color(st.fil[f]));
     for(let n=0;n<cells.length;n++){const k=cells[n];if(mono)c.setRGB(1,1,1);else c.copy(colOf(k<=-2?-2-k:k<0?st.filS:G.cf[k]<0?st.filS:G.cf[k]));ca.setXYZ(n,c.r,c.g,c.b)}
     ca.needsUpdate=true}bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);
-  plaque();light();stats();legend();visUI();updView();
+  plaque();light();stats();legend();visUI();socleNote();updView();
 }
 function plaque(){if(!T.g)return;
   if(plq){scene.remove(plq);plq.geometry.dispose();plq.material.forEach(m=>m.map&&m.map.dispose())}
@@ -1043,12 +1047,18 @@ $('prec').onchange=()=>{st.prec=+$('prec').value;redraw();dirty();save()};
 $('nfil').value=st.nfil;
 $('nfil').onchange=()=>{st.nfil=Math.max(1,Math.min(16,Math.round(+$('nfil').value)||1));$('nfil').value=st.nfil;defaults();if(st.autoFil){redraw();autoAssign()}uiColors();redraw();save()};
 function opts(sel){return Array.from({length:st.nfil},(_,f)=>`<option value="${f}"${f===sel?' selected':''}>${f+1}. ${esc(st.fname[f])}</option>`).join('')}
+function socleNote(){const show=st.socleOwn&&st.mode==='ams';$('socleManL').hidden=!show;const n=$('socleManN'),on=show&&st.socleMan&&G;
+  n.hidden=!on;if(!on)return;const sn=st.fname[st.filS],fl=Math.min(st.floor,st.base-0.6),L=Math.round(fl/st.lh);
+  n.innerHTML=`${st.nfil-1} couleurs dans l’AMS (filaments 1 à ${st.nfil-1}), et « ${esc(sn)} » en filament ${st.nfil}, sur la bobine externe chargée à la main. Il ne sert que pour le socle : couches 1 à ${L} (jusqu’à ${nf(fl,2)} mm), jamais au-dessus.<br>
+  1. Dans Bambu Studio, associez le filament ${st.nfil} à la bobine externe.<br>
+  2. Au passage à la couche ${L+1}, l’imprimante voudra charger une couleur de l’AMS et s’arrêtera avec une alerte : retirez la bobine externe à la main, puis reprenez l’impression.`+
+  (st.nfil-1>4&&st.nfil-1<8?`<br><b style="color:var(--accent)">Un AMS a 4 emplacements : avec un seul AMS, mettez le nombre de filaments à 5 (4 couleurs + le socle).</b>`:'')}
 function uiColors(){
   defaults();
   const kp=st.mode==='kit';
   $('fils').innerHTML=(kp?'<p class="note">Plateau : les couleurs d’un même plateau s’impriment ensemble (un 3MF, avec l’AMS), soudées entre elles ; chaque couleur part du fond. Le plateau du fond est le socle.</p>':'')+Array.from({length:st.nfil},(_,f)=>`<div class="fil${kp?' pl':''}"><i>${f+1}</i><input type="color" data-f="${f}" value="${esc(st.fil[f])}" aria-label="Couleur du filament ${f+1}"><input type="text" data-n="${f}" value="${esc(st.fname[f])}" aria-label="Nom du filament ${f+1}">${kp?`<select data-p="${f}" aria-label="Plateau du filament ${f+1}">${Array.from({length:st.nfil},(_,n)=>`<option value="${n+1}"${plOf(f)===n+1?' selected':''}>Plateau ${n+1}</option>`).join('')}</select>`:''}</div>`).join('');
   $('cats').innerHTML=CATS.map((c,i)=>`<div class="cat"><div>${esc(c.n)}</div><div class="pct"></div><select data-c="${i}" aria-label="Filament pour ${esc(c.n)}">${opts(st.cat[i])}</select></div>`).join('');
-  $('filS').innerHTML=opts(st.filS);$('filS').disabled=st.socleOwn;
+  $('filS').innerHTML=opts(st.filS);$('filS').disabled=st.socleOwn;socleNote();
   const b=st.bands;
   $('bands').innerHTML=b.map((x,i)=>`<div class="band">${i?`<input type="number" data-a="${i}" value="${x.a??''}" step="10" aria-label="Altitude de début, en mètres">`:'<div>Base du modèle</div>'}<select data-b="${i}" aria-label="Filament de la tranche">${opts(x.f)}</select>${i?`<button class="sm" data-x="${i}" aria-label="Supprimer la tranche">✕</button>`:'<span></span>'}</div>`).join('');
   if(G)paint();
@@ -1057,7 +1067,8 @@ $('fils').onchange=e=>{const p=e.target.dataset.p;if(p!==undefined){st.plates=Ar
 $('fils').oninput=e=>{const f=e.target.dataset.f,n=e.target.dataset.n;if(f!==undefined){st.fil[f]=e.target.value;manual();redrawColors()}if(n!==undefined){st.fname[n]=e.target.value;clearTimeout($('fils').t);$('fils').t=setTimeout(()=>{uiColors();save()},500)}};
 function redrawColors(){clearTimeout(redrawColors.t);redrawColors.t=setTimeout(()=>{redraw();save()},60)}
 $('cats').onchange=e=>{const c=e.target.dataset.c;if(c!==undefined){st.cat[c]=+e.target.value;manual();redraw();save()}};
-$('socleOwn').checked=st.socleOwn;
+$('socleOwn').checked=st.socleOwn;$('socleMan').checked=st.socleMan;
+$('socleMan').onchange=()=>{st.socleMan=$('socleMan').checked;uiColors();save()};
 $('socleOwn').onchange=()=>{st.socleOwn=$('socleOwn').checked;st.nfil=Math.max(1,Math.min(16,st.nfil+(st.socleOwn?1:-1)));$('nfil').value=st.nfil;
   if(st.socleOwn){st.filS=st.nfil-1;st.fil[st.filS]='#1f1f1f';st.fname[st.filS]='Noir socle'}defaults();if(st.autoFil)autoAssign();uiColors();redraw();save()};
 $('filS').onchange=()=>{st.filS=+$('filS').value;st.filSname=st.fname[st.filS];if(st.mode==='kit'){uiColors();redraw()}else paint();save()};
@@ -1243,6 +1254,11 @@ async function meshXML(m,push){const {P,I}=m;let buf=[];const flush=async()=>{if
   await flush();await push('</vertices><triangles>');
   for(let i=0;i<I.length;i+=3){buf.push(`<triangle v1="${I[i]}" v2="${I[i+1]}" v3="${I[i+2]}"/>`);if(buf.length>=20000)await flush()}
   await flush();await push('</triangles></mesh>')}
+// socle bobine loaded by hand (external spool): it must never be needed again above the socle, so the pillars
+// take the colour that covers most of the floor (often the sea)
+const shareOn=()=>st.socleOwn&&st.socleMan&&st.mode==='ams';
+function shareCol(comps){const a={};for(const c of comps)if(c.f!==st.filS&&c.under<0)a[c.f]=(a[c.f]||0)+c.cells.length;
+  const fs=Object.keys(a).map(Number);return fs.length?fs.sort((x,y)=>a[y]-a[x]||x-y)[0]:null}
 async function make3MF(ps,compact){
   ps=ps||parts();const enc=new TextEncoder(),cx=st.bx/2,cy=st.by/2,name=esc($('t1').value||T.name);
   const used=[...new Set(ps.map(p=>p.f))];
