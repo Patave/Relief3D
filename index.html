@@ -154,6 +154,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div><label for="roadW">Largeur imprimée minimale <span class="val" id="roadWV"></span></label><input type="range" id="roadW" min="0.4" max="2" step="0.1" value="0.6"></div>
       </div>
       <p class="note" id="roadN"></p>
+      <label class="check"><input type="checkbox" id="osm3d"> Formes 3D des monuments (OpenStreetMap : tours, flèches, dômes, tour Eiffel…), cadres de 15 km au plus</label>
+      <label class="check" id="archL"><input type="checkbox" id="arch"> Garder les arches et surplombs (AMS ; les plus grands peuvent demander des supports)</label>
       <button class="main" id="load" style="margin-top:14px">Créer la maquette</button>
       <p class="note" id="net">En France et outre-mer : relief RGE ALTI, BD TOPO et photos aériennes de l’IGN (cartes.gouv.fr). Ailleurs : Terrain Tiles (AWS) et OpenStreetMap.</p>
     </section>
@@ -325,7 +327,7 @@ const isBld=c=>c===6||c===10; // ordinary and remarkable buildings
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
-  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,socleMan:false,roads:'main',roadW:0.6,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
+  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,socleMan:false,roads:'main',roadW:0.6,osm3d:true,arch:true,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
   cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());if(st.mode==='mono')st.mode='ams';
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
@@ -460,6 +462,27 @@ const OSMRULE=[
   ['natural',/^water$/,5,7],['landuse',/^(reservoir|basin)$/,5,7],['waterway',/^riverbank$/,5,7],
   ['landuse',/^(residential|industrial|commercial|retail)$/,6,8,'urban'],
   ['building',/./,6,9]];
+// 3D shapes of buildings from OpenStreetMap (« building:part »: bottom and top height of each part, roof shape):
+// towers, spires, domes, the Eiffel Tower's legs and platforms… (France included: the BD TOPO has only flat blocks)
+const ROOF3D=/^(dome|pyramidal|cone|onion|round)$/;
+async function fetchParts3D(lat,lon,wkm,n){
+  const R=Math.PI/180,hw=wkm*500,dla=hw/111320,dlo=hw/(111320*Math.cos(lat*R));
+  const bb=`(${(lat-dla).toFixed(5)},${(lon-dlo).toFixed(5)},${(lat+dla).toFixed(5)},${(lon+dlo).toFixed(5)})`,rs='["roof:shape"~"^(dome|pyramidal|cone|onion|round)$"]';
+  const q=`[out:json][timeout:60];(way["building:part"]${bb};relation["building:part"]${bb};way["building"]${rs}${bb};relation["building"]${rs}${bb};);out geom;`;
+  const r=await tf('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)},70000);if(!r.ok)throw new Error('osm3d');
+  const js=await r.json(),gx=lo=>((lo-lon)*111320*Math.cos(lat*R)/(wkm*1000)+.5)*(n-1),gy=la=>(.5-(la-lat)*111320/(wkm*1000))*(n-1),out=[];
+  const num=v=>{const x=parseFloat(String(v||'').replace(',','.'));return isFinite(x)?x:null};
+  for(const el of js.elements){const tg=el.tags||{};if(tg['building:part']==='no')continue;
+    let h=num(tg.height);if(h===null&&num(tg['building:levels'])!==null)h=3*num(tg['building:levels'])+(num(tg['roof:height'])||0);if(!(h>0))continue;
+    let mh=num(tg.min_height);if(mh===null)mh=num(tg['building:min_level'])!==null?3*num(tg['building:min_level']):0;if(!(h>mh))continue;
+    const rings=[];
+    if(el.type==='way'&&el.geometry&&el.geometry.length>=4)rings.push(el.geometry);
+    else if(el.members)for(const m of el.members)if(m.type==='way'&&m.geometry&&m.geometry.length>=4)rings.push(m.geometry);
+    if(!rings.length)continue;
+    const shape=ROOF3D.test(tg['roof:shape']||'')?tg['roof:shape']:'flat';
+    out.push({mh,h,shape,rh:num(tg['roof:height']),segs:rings.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))})}
+  return out;
+}
 async function fetchOSM(lat,lon,wkm,n,c,bh){
   const R=Math.PI/180,hw=wkm*500,dla=hw/111320,dlo=hw/(111320*Math.cos(lat*R));
   const bb=`(${(lat-dla).toFixed(5)},${(lon-dlo).toFixed(5)},${(lat+dla).toFixed(5)},${(lon+dlo).toFixed(5)})`;
@@ -553,8 +576,9 @@ function buildGrid(){
       if(!upd.length)break;for(const [k2,v] of upd){cl[k2]=v;mark[k2]=0}todo=nx}
     for(const k2 of todo){const i=k2%N,j=(k2-i)/N,h=(E[j*V+i]+E[(j+1)*V+i+1])/2;cl[k2]=st.altOn&&h>=st.alt?8:3}}
   // roads: drawn on the land (never on water or buildings), at their real width or at least the chosen printed width
-  let nroad=0;if(st.roads!=='off'&&T.roads){const n=T.n,c=st.crop/100,a=st.rot*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a),mmPerM=st.size/wm,maxImp=st.roads==='all'?5:4;
-    const toCell=q=>{const xr=q[0]/(n-1)*2-1,yr=1-q[1]/(n-1)*2,x=(xr*ca+yr*sa)/c,y=(-xr*sa+yr*ca)/c;return [(x+1)/2*N,(1-y)/2*N]};
+  const toCell=(()=>{const n=T.n,c=st.crop/100,a=st.rot*Math.PI/180,ca=Math.cos(a),sa=Math.sin(a);
+    return q=>{const xr=q[0]/(n-1)*2-1,yr=1-q[1]/(n-1)*2,x=(xr*ca+yr*sa)/c,y=(-xr*sa+yr*ca)/c;return [(x+1)/2*N,(1-y)/2*N]}})();
+  let nroad=0;if(st.roads!=='off'&&T.roads){const mmPerM=st.size/wm,maxImp=st.roads==='all'?5:4;
     const paint=new Uint8Array(N*N);
     for(const r of T.roads){if(r.imp>maxImp)continue;const hw=Math.max(.5,Math.max(st.roadW,r.w*mmPerM)/2/step),P=r.pts.map(toCell);
       for(let s2=0;s2+1<P.length;s2++){const [x0,y0]=P[s2],[x1,y1]=P[s2+1],dx=x1-x0,dy=y1-y0,L2=dx*dx+dy*dy;
@@ -590,15 +614,44 @@ function buildGrid(){
     if(-dcMax>dcI*.8)for(let j=1;j<N;j++)for(let i=1;i<N;i++){const v=j*V+i;if(!(Dm[v]<-1))continue;
       const gx=(Dm[v+1]-Dm[v-1])/(2*step),gy=(Dm[v+V]-Dm[v-V])/(2*step),g=Math.hypot(gx,gy);if(!(g>1e-6)||!Dm[v+1]||!Dm[v-1]||!Dm[v+V]||!Dm[v-V])continue;
       const fr=((-Dm[v])%dcI+dcI)%dcI,dist=Math.min(fr,dcI-fr)/g;if(dist<half2)H[v]-=gd}}
+  // 3D shapes of buildings (OpenStreetMap parts): each part from its bottom to its top height, with its roof
+  // (cone, pyramid, dome), standing on the lowest ground under it; they replace the flat block of the building there
+  let p3=null,np3=0;
+  if(st.osm3d&&T.parts3d&&T.parts3d.length&&!T.mns){const kz=k*st.bld,mPerCell=step/(st.size/wm),cov=new Uint8Array(N*N),lo=new Float32Array(N*N).fill(1e9),ptop=new Float32Array(V*V).fill(-1e9);
+    for(const p of T.parts3d){const rings=p.segs.map(rg=>rg.map(toCell));let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+      for(const rg of rings)for(const [x,y] of rg){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+      if(x1<0||y1<0||x0>N||y0>N)continue;
+      const cells=[];
+      for(let j=Math.max(0,Math.floor(y0));j<=Math.min(N-1,Math.ceil(y1));j++){const yc=j+.5,xs=[];
+        for(const rg of rings)for(let e=0;e+1<rg.length;e++){const a=rg[e],b=rg[e+1];if((a[1]>yc)!==(b[1]>yc))xs.push(a[0]+(yc-a[1])/(b[1]-a[1])*(b[0]-a[0]))}
+        xs.sort((a,b)=>a-b);for(let e=0;e+1<xs.length;e+=2)for(let i=Math.max(0,Math.ceil(xs[e]-.5));i<=Math.min(N-1,Math.floor(xs[e+1]-.5));i++)if(cl[j*N+i]!==255)cells.push(j*N+i)}
+      let cx=0,cy=0;const r0=rings[0];for(const [x,y] of r0){cx+=x;cy+=y}cx/=r0.length;cy/=r0.length;
+      if(!cells.length){const i=Math.floor(cx),j=Math.floor(cy);if(i>=0&&j>=0&&i<N&&j<N&&cl[j*N+i]!==255)cells.push(j*N+i)}
+      if(!cells.length)continue;np3++;
+      let R=.5;for(const [x,y] of r0)R=Math.max(R,Math.hypot(x-cx,y-cy));
+      let g0=1e9;for(const q of cells){const i=q%N,j=(q-i)/N;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])g0=Math.min(g0,H[v])}
+      const rh=p.shape==='flat'?0:p.rh>0?Math.min(p.rh,p.h-p.mh):/dome|onion|round/.test(p.shape)?Math.min(p.h-p.mh,R*mPerCell):(p.h-p.mh)*.5;
+      const wall=g0+(p.h-rh)*kz,bot=g0+p.mh*kz,rf=d=>p.shape==='flat'?0:/dome|onion|round/.test(p.shape)?Math.sqrt(Math.max(0,1-d*d)):1-d;
+      for(const q of cells){cov[q]=1;lo[q]=Math.min(lo[q],p.mh>0?bot:-1e9);const i=q%N,j=(q-i)/N;
+        for(const [vi,vj] of [[i,j],[i+1,j],[i,j+1],[i+1,j+1]]){const d=Math.min(1,Math.hypot(vi-cx,vj-cy)/R),v=vj*V+vi;ptop[v]=Math.max(ptop[v],wall+rh*kz*rf(d),bot+2*st.lh)}}}
+    if(np3)p3={cov,lo,ptop}}
   // buildings: real height (m) × vertical scale × chosen factor, at least two layers; none with the surface model (already in it)
   const bc=new Float32Array(N*N),bv=new Float32Array(V*V);let nbc=0;
-  if(st.bld>0&&!T.mns)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(!isBld(cl[q]))continue;
+  if(st.bld>0&&!T.mns)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(!isBld(cl[q])||(p3&&p3.cov[q]))continue;
     let hm=bAt((i+.5)/N*2-1,1-(j+.5)/N*2);if(!(hm>0))hm=T.bh?BDEF:0;if(!hm)continue;
     const mm=Math.max(2*st.lh,hm*k*st.bld);bc[q]=mm;nbc++;
     for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])bv[v]=Math.max(bv[v],mm)}
-  let hmax=0;for(let v=0;v<V*V;v++)hmax=Math.max(hmax,H[v]+bv[v]);
+  // parts standing on the ground join the buildings' height field; parts that start higher (arches, platforms)
+  // are kept apart as floating blocks (AMS only), grouped by their bottom height
+  let float3=null;
+  if(p3){const arch=st.arch&&st.mode==='ams',fg=new Map();
+    for(let q=0;q<N*N;q++){if(!p3.cov[q])continue;const i=q%N,j=(q-i)/N,vs=[j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1];
+      if(arch&&p3.lo[q]>-1e8){const z=Math.ceil(p3.lo[q]/st.lh-1e-6)*st.lh;let g=fg.get(z);if(!g)fg.set(z,g=[]);g.push(q);if(isBld(cl[q])){cl[q]=3;bc[q]=0}continue}
+      cl[q]=10;let m=0;for(const v of vs){const d=Math.max(2*st.lh,p3.ptop[v]-H[v]);bv[v]=Math.max(bv[v],d);m=Math.max(m,d)}if(!bc[q])nbc++;bc[q]=m}
+    if(fg.size)float3={ptop:p3.ptop,groups:[...fg].map(([z,cells])=>({z,cells}))}}
+  let hmax=0;for(let v=0;v<V*V;v++)hmax=Math.max(hmax,H[v]+bv[v]);if(float3)for(const g of float3.groups)for(const q of g.cells){const i=q%N,j=(q-i)/N;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])hmax=Math.max(hmax,float3.ptop[v])}
   const {cf,pieces,merged,grown}=cellFil(cl,N,step);
-  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried,nroad};
+  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried,nroad,np3,float3};
 }
 // plate (one print, one 3MF) of each filament in « pièces à coller » mode; the fond's plate is the socle
 function plOf(f){const p=st.plates&&st.plates[f];if(p>=1)return p;if(f===st.filS)return 1;let n=1;for(let g=0;g<=f;g++)if(g!==st.filS)n++;return n}
@@ -789,6 +842,9 @@ function parts(){
       if(kit)Object.assign(o,{shrink:g2,grp:k=>{const f2=colAt(k,zt);return f2>=0&&pl(f2)===P},keep:k=>colAt(k,zt)<0,
         full:k=>{const z0=bandLo(k,zt);if(z0===null)return false;const f2=colAt(g.rep,z0+0.01),f3=colAt(k,zt);return f2>=0&&f3>=0&&pl(f2)===pl(f3)}});
       const sm=solid(mk,top,()=>g.zlo,o);for(const k of g.cells)m[k]=0;if(sm.I.length)(byF[g.f]=byF[g.f]||[]).push(sm)}
+    if(!kit&&G.float3){const fm=new Uint8Array(NN),f10=st.cat[10];
+      for(const g of G.float3.groups){let bx=[N,0,N,0];for(const q of g.cells){fm[q]=1;const i=q%N,j=(q-i)/N;bx=[Math.min(bx[0],i),Math.max(bx[1],i),Math.min(bx[2],j),Math.max(bx[3],j)]}
+        const sm=solid(q=>fm[q]===1,v=>Math.max(G.float3.ptop[v],g.z+2*st.lh),()=>g.z,{flatBottom:true,box:bx});for(const q of g.cells)fm[q]=0;if(sm.I.length)(byF[f10]=byF[f10]||[]).push(sm)}}
     for(const f of Object.keys(byF).map(Number).sort((x,y)=>pl(x)-pl(y)||x-y))out.push({name:nm(f),f,m:joinMesh(byF[f]),job:'p'+pl(f)});
     return out}
   return strata();
@@ -896,9 +952,10 @@ function redraw(){
   const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(sp),3));sg.setAttribute('color',new THREE.BufferAttribute(new Float32Array(sp.length),3));
   sg.setIndex(si);sg.computeVertexNormals();sg.userData.cells=Int32Array.from(sc);
   if(bmesh){grp.remove(bmesh);bmesh.geometry.dispose();bmesh=null}
-  if(G.nbc){const b1=solid(k=>G.bc[k]>0&&G.cl[k]!==10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b2=solid(k=>G.bc[k]>0&&G.cl[k]===10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false});
-    const bm=joinMesh([b1,b2]),bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
-    bg.addGroup(0,b1.I.length,0);bg.addGroup(b1.I.length,b2.I.length,1);
+  if(G.nbc||G.float3){const b1=solid(k=>G.bc[k]>0&&G.cl[k]!==10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b2=solid(k=>G.bc[k]>0&&G.cl[k]===10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b3=[];
+    if(G.float3)for(const g of G.float3.groups){const set=new Set(g.cells);b3.push(solid(k=>set.has(k),v=>q(Math.max(G.float3.ptop[v],g.z+2*st.lh)),()=>g.z))}
+    const b23=b3.length?joinMesh([b2,...b3]):b2,bm=joinMesh([b1,b23]),bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
+    bg.addGroup(0,b1.I.length,0);bg.addGroup(b1.I.length,b23.I.length,1);
     bmesh=new THREE.Mesh(bg,[bldMat,remMat]);bmesh.castShadow=bmesh.receiveShadow=true;grp.add(bmesh)}
   if(top){grp.remove(top,side);top.geometry.dispose();side.geometry.dispose()}
   top=new THREE.Mesh(g,topMat);side=new THREE.Mesh(sg,sideMat);
@@ -1125,6 +1182,8 @@ $('lay').checked=st.lay;$('lay').onchange=()=>{st.lay=$('lay').checked;redraw();
 $('plq').checked=st.plq;$('plq').onchange=()=>{st.plq=$('plq').checked;plaque();save()};
 $('src').value=st.src;$('dem').value=st.dem;$('src').onchange=()=>{st.src=$('src').value;save()};$('dem').onchange=()=>{st.dem=$('dem').value;save()};
 $('urban').checked=st.urban;$('urban').onchange=()=>{st.urban=$('urban').checked;save()};
+$('osm3d').checked=st.osm3d;$('arch').checked=st.arch;
+$('osm3d').onchange=()=>{st.osm3d=$('osm3d').checked;save();if(T.g)redraw()};$('arch').onchange=()=>{st.arch=$('arch').checked;save();if(T.g)redraw()};
 $('roads').value=st.roads;$('roadW').value=st.roadW;$('roadWV').textContent=nf(st.roadW,1)+' mm';
 $('roads').onchange=()=>{st.roads=$('roads').value;save();if(T.g){redraw();if(st.autoFil){autoAssign();redraw()}uiColors()}};
 $('roadW').oninput=()=>{st.roadW=+$('roadW').value;$('roadWV').textContent=nf(st.roadW,1)+' mm';clearTimeout($('roadW').t);$('roadW').t=setTimeout(()=>{save();if(T.g)redraw()},250)};
@@ -1210,19 +1269,20 @@ async function loadHere(){
      if(z0>n*n*.01){try{bz.textContent='Chargement des profondeurs de la mer…';const b=await fetchTerrain(la,lo,w,n,10);let nd=0;
        for(let k=0;k<n*n;k++)if(g[k]>-0.05&&g[k]<0.05&&b[k]<-0.5){g[k]=b[k];nd++}if(nd)msg.push('profondeurs de la mer : bathymétrie mondiale')}catch(e){}}}
   }catch(e){bz.classList.remove('on');net.className='note err';net.textContent='Impossible de télécharger les altitudes depuis cette page. Ouvrez la version locale du fichier dans votre navigateur, avec une connexion internet.';return}
-  const c=coverRules(g,n,w),bh=new Float32Array(n*n);let roads=null;
+  const c=coverRules(g,n,w),bh=new Float32Array(n*n);let roads=null,parts3d=null;
   try{
     if(ign){const r=await fetchBDTOPO(la,lo,w,n,c,t=>bz.textContent=`Chargement de la BD TOPO de l’IGN : ${t}…`,bh);roads=r.roads;
       msg.push(`occupation du sol BD TOPO (${nf(r.zones)} zones${r.nb?', dont '+nf(r.nb)+' bâtiments':''}${r.nrem?', dont '+nf(r.nrem)+' remarquables (châteaux, églises, monuments…)':''})`);if(r.many)msg.push('trop de bâtiments pour cette taille de cadre : zones habitées colorées entières')}
     else{bz.textContent='Chargement de l’occupation du sol (OpenStreetMap)…';const r=await fetchOSM(la,lo,w,n,c,bh);roads=r.roads;msg.push(`occupation du sol OpenStreetMap (${nf(r.k)} zones)`)}
     if(roads)msg.push(`${nf(roads.length)} tronçons de route`)
+    if(st.osm3d&&w<=15){bz.textContent='Chargement des formes 3D des bâtiments (OpenStreetMap)…';try{parts3d=await fetchParts3D(la,lo,w,n);if(parts3d.length)msg.push(`${nf(parts3d.length)} formes 3D de bâtiments (OpenStreetMap)`)}catch(e){msg.push('formes 3D des bâtiments indisponibles')}}
     msg.push('roche estimée d’après la pente')}
   catch(e){msg.push('occupation du sol indisponible : zones estimées d’après la pente seulement')}
   for(let k=0;k<n*n;k++)if(g[k]<0.3){c[k]=5;bh[k]=0}
   const sc=depthScore(g);let photo=false;
   if(ign&&sc.some(v=>v>0)){bz.textContent='Lecture des hauts-fonds sur les photos aériennes IGN…';try{photo=await orthoScore(la,lo,w,n,g,sc);if(photo)msg.push('hauts-fonds lus sur les photos aériennes')}catch(e){}}
   const name=st.place||'Mon relief';
-  setTerrain({s:sc,photo,g,c,bh,roads,mns:st.dem==='mns',n,lat:la,lon:lo,w,frame:fw,name,sub:`${dms(la,'N','S')} · ${dms(lo,'E','O')} · cadre de ${nf(fw,1)} km`});mark();
+  setTerrain({s:sc,photo,g,c,bh,roads,parts3d,mns:st.dem==='mns',n,lat:la,lon:lo,w,frame:fw,name,sub:`${dms(la,'N','S')} · ${dms(lo,'E','O')} · cadre de ${nf(fw,1)} km`});mark();
   net.className='note';net.textContent=msg.join(' · ')+'.';
   bz.classList.remove('on');document.querySelector('.tabs [data-v="3d"]').disabled=false;view('3d');fit();dirty();
 }
