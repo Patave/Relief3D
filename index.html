@@ -743,7 +743,7 @@ function parts(){
       let hi=c.z,u=c.under,guard=0;while(u>=0&&guard++<50){const U=comps[u];add(`s|${U.f}|${U.z}|${hi}|${kit?U.under:''}`,U.f,U.z,hi,null,k);hi=U.z;u=U.under}
       if(hi>fl+1e-6)add(`s|${pf}|${fl}|${hi}|pilier`,pf,fl,hi,null,k)}}); // no lower neighbour: a pillar of the socle colour
     G.strataInfo=comps.map(c=>[c.f,+c.z.toFixed(2),c.cells.length,c.sea?1:0]);
-    const out=[{name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true,flatTop:true}),job:'p'+P0}],byF={};
+    const out=[{name:st.socleOwn?nm(st.filS):'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true,flatTop:true}),job:'p'+P0}],byF={};
     const m=new Uint8Array(NN),mk=k=>m[k]===1;
     for(const g of groups.values()){for(const k of g.cells)m[k]=1;
       // a flat sea (every corner at sea level or above) gets a flat top: far fewer triangles
@@ -875,7 +875,7 @@ const hid=new Set();let pview=null;
 function visUI(){if(!G||st.mode==='mono'){$('vis').innerHTML='';return}
   const used=new Set([st.filS]);for(const f of G.cf)if(f>=0)used.add(f);
   const nL=Math.max(1,Math.ceil(G.hmax/st.lh));if(layCut>nL||layCut<1)layCut=nL;
-  $('vis').innerHTML='<b>Couleurs affichées</b>'+[...used].sort((a,b)=>a-b).map(f=>`<label><input type="checkbox" data-v="${f}"${hid.has(f)?'':' checked'}><span style="background:${esc(st.fil[f])}"></span>${esc(st.fname[f])}${f===st.filS?' (socle)':''}</label>`).join('')+
+  $('vis').innerHTML='<b>Couleurs affichées</b>'+[...used].sort((a,b)=>a-b).map(f=>`<label><input type="checkbox" data-v="${f}"${hid.has(f)?'':' checked'}><span style="background:${esc(st.fil[f])}"></span>${esc(st.fname[f])}${f===st.filS&&!/socle/i.test(st.fname[f]||'')?' (socle)':''}</label>`).join('')+
     `<b style="margin-top:6px">Couches</b><input type="range" id="layR" min="1" max="${nL}" value="${layCut}" aria-label="Afficher jusqu’à la couche"><span class="lv" id="layV"></span>`;layText()}
 let layCut=0;const clipP=new THREE.Plane();R3.localClippingEnabled=true;
 function layText(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh));$('layV').textContent=layCut>=nL?`toutes (${nL})`:`jusqu’à la couche ${layCut} sur ${nL} · Z ${nf(layCut*st.lh,2)} mm`}
