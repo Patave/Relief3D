@@ -877,7 +877,8 @@ let layCut=0;const clipP=new THREE.Plane();R3.localClippingEnabled=true;
 function layText(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh));$('layV').textContent=layCut>=nL?`toutes (${nL})`:`jusqu’à la couche ${layCut} sur ${nL} · Z ${nf(layCut*st.lh,2)} mm`}
 function applyClip(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh)),on=layCut<nL;grp.updateMatrixWorld(true);
   const p=grp.localToWorld(new THREE.Vector3(0,0,layCut*st.lh)),n=new THREE.Vector3(0,0,-1).transformDirection(grp.matrixWorld);clipP.setFromNormalAndCoplanarPoint(n,p);
-  const ms=[topMat,sideMat,bldMat,...(pview?pview.children.map(m=>m.material):[])];for(const m of ms){m.clippingPlanes=on?[clipP]:null;m.needsUpdate=true}
+  const ms=[topMat,sideMat,bldMat,...(pview?pview.children.filter(m=>!m.userData.cap).map(m=>m.material):[])];for(const m of ms){m.clippingPlanes=on?[clipP]:null;m.needsUpdate=true}
+  if(pview)for(const m of pview.children)if(m.userData.cap){m.position.z=layCut*st.lh;m.visible=on&&!hid.has(m.userData.f)}
   if(plq)plq.visible=!on}
 $('vis').oninput=e=>{if(e.target.id!=='layR')return;const was=layCut<Math.ceil(G.hmax/st.lh);layCut=+e.target.value;layText();
   const now=layCut<Math.ceil(G.hmax/st.lh);if(now!==was)updView();else applyClip()};
@@ -885,10 +886,19 @@ $('vis').onchange=e=>{const f=e.target.dataset.v;if(f===undefined)return;if(e.ta
 function dropPview(){if(pview){grp.remove(pview);pview.children.forEach(o=>{o.geometry.dispose();o.material.dispose()});pview=null}}
 async function updView(){const on=(hid.size>0||layCut<Math.ceil(G.hmax/st.lh))&&st.mode!=='mono';
   if(on&&!pview)await busy('Préparation de la vue par couleur…',async()=>{pview=new THREE.Group();
+    // a cut piece is shown filled, like a slicer: the stencil counts how many faces of the piece lie behind each pixel,
+    // and a plane in the piece's colour is drawn at the cut height wherever that count is odd (inside the piece)
+    let i=0;const W=2*G.half+2;
     for(const p of parts()){if(!p.m.I.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p.m.P,3));g.setIndex(new THREE.BufferAttribute(p.m.I,1));g.computeVertexNormals();
-      const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:st.fil[p.f],roughness:.8,flatShading:true,side:THREE.DoubleSide}));m.userData.f=p.f;m.castShadow=m.receiveShadow=true;pview.add(m)}
+      const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:st.fil[p.f],roughness:.8,flatShading:true,side:THREE.DoubleSide}));m.userData.f=p.f;m.castShadow=m.receiveShadow=true;pview.add(m);
+      i++;const sb={depthWrite:false,depthTest:false,colorWrite:false,stencilWrite:true,stencilFunc:THREE.AlwaysStencilFunc};
+      for(const [side,op] of [[THREE.BackSide,THREE.IncrementWrapStencilOp],[THREE.FrontSide,THREE.DecrementWrapStencilOp]]){
+        const sm=new THREE.Mesh(g,new THREE.MeshBasicMaterial({...sb,side,stencilFail:op,stencilZFail:op,stencilZPass:op}));sm.renderOrder=i;sm.userData={f:p.f,stencil:true};pview.add(sm)}
+      const cap=new THREE.Mesh(new THREE.PlaneGeometry(W,W),new THREE.MeshStandardMaterial({color:st.fil[p.f],roughness:.8,stencilWrite:true,stencilRef:0,
+        stencilFunc:THREE.NotEqualStencilFunc,stencilFail:THREE.ReplaceStencilOp,stencilZFail:THREE.ReplaceStencilOp,stencilZPass:THREE.ReplaceStencilOp}));
+      cap.renderOrder=i+.1;cap.onAfterRender=r=>r.clearStencil();cap.userData={f:p.f,cap:true};pview.add(cap)}
     grp.add(pview)});
-  if(pview){pview.visible=on;pview.children.forEach(m=>{m.visible=!hid.has(m.userData.f);m.material.color.set(st.fil[m.userData.f])})}
+  if(pview){pview.visible=on;pview.children.forEach(m=>{m.visible=!hid.has(m.userData.f);if(!m.userData.stencil)m.material.color.set(st.fil[m.userData.f])})}
   for(const o of [top,side,bmesh])if(o)o.visible=!on;applyClip()}
 function paint(){ // colours only
   if(!G)return;
