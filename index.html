@@ -25,6 +25,9 @@ h3{font-size:18px;font-weight:600;margin:16px 0 6px}
 .stats{display:flex;gap:10px 22px;flex-wrap:wrap;position:absolute;left:20px;right:20px;bottom:16px;pointer-events:none}
 .stats div{font-size:13px;color:#aab4b9}.stats b{display:block;font:600 22px "Barlow Condensed",sans-serif;color:#fff}
 .legend{position:absolute;right:20px;top:120px;display:grid;gap:4px;font-size:13px;color:#dfe5e8;pointer-events:none;text-align:right}
+.vis{position:absolute;left:16px;top:150px;display:flex;flex-direction:column;gap:3px;font-size:13px;color:#dfe5e8;background:#151a1dcc;border:1px solid #fff2;border-radius:10px;padding:8px 10px;max-width:230px;z-index:2}
+.vis b{font-size:12px;font-weight:600;color:#aab4b9;margin-bottom:2px}.vis label{display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;font-size:13px;color:#dfe5e8}
+.vis span{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid #fff4;flex:none}.vis input{margin:0;accent-color:#9fd3c7}.vis input[type=range]{width:190px;margin-top:2px}.vis .lv{display:block;max-width:200px;font-size:12px;line-height:1.35;color:#aab4b9}
 .legend span{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:6px;vertical-align:-1px;border:1px solid #fff4}
 .hint{font-size:13px;color:#aab4b9;text-align:right}
 #busy{position:absolute;inset:0;display:none;place-items:center;background:#151a1dcc;font-size:18px;z-index:5;text-align:center;padding:20px}
@@ -104,6 +107,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <div class="hint">Glisser pour tourner<br>Molette ou pincer pour zoomer</div>
     </div>
     <div class="legend" id="leg"></div>
+    <div class="vis" id="vis"></div>
     <div class="stats">
       <div><b id="sSize">–</b>format</div>
       <div><b id="sScale">–</b>échelle</div>
@@ -206,9 +210,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
       <div id="amsBox">
         <h3>Zones du terrain</h3>
         <div id="cats"></div>
-        <label for="filS">Socle et intérieur</label><select id="filS"></select>
+        <label for="filS">Couleur du socle (les premières couches)</label><select id="filS"></select>
+        <label class="check"><input type="checkbox" id="socleOwn"> Socle dans une bobine à part (par exemple noir, moins de warping que le bleu)</label>
         <div id="skinBox"><label for="skin">Épaisseur de la peau colorée <span class="val" id="skinV"></span></label>
         <input type="range" id="skin" min="0.4" max="3" step="0.2" value="1.2"></div>
+        <label for="floor">Épaisseur du fond <span class="val" id="floorV"></span></label>
+        <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2">
+        <label for="lake">Épaisseur de l’eau des lacs <span class="val" id="lakeV"></span></label>
+        <input type="range" id="lake" min="0.4" max="6" step="0.2" value="2">
         <div id="kitBox">
           <label for="tol">Jeu entre deux pièces <span class="val" id="tolV"></span></label>
           <input type="range" id="tol" min="0.1" max="0.5" step="0.05" value="0.2">
@@ -216,8 +225,6 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
           <input type="range" id="minA" min="0" max="100" step="2" value="10">
           <label for="small">Zones plus petites que ça</label>
           <select id="small"><option value="grow">Agrandies jusqu’à cette taille (gardent leur couleur)</option><option value="drop">Fondues dans la couleur qui les entoure</option></select>
-          <label for="floor">Fond des logements <span class="val" id="floorV"></span></label>
-          <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2">
           <p class="note" id="kitN"></p>
           <button class="sm" id="dtest">Télécharger un essai d’assemblage (carré de 40 mm)</button>
           <p class="note">Avant de tout imprimer : un morceau de 40 × 40 mm de votre maquette, à l’endroit où il y a le plus de couleurs, avec le même jeu. Imprimez-le avec les mêmes filaments et réglages, puis ajustez le jeu.</p>
@@ -308,7 +315,7 @@ const CATS=[
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
-  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
+  prn:'p1s',bx:256,by:256,bz:256,noz:0.4,lh:0.2,mode:'ams',nfil:5,socleOwn:false,lake:2,plates:null,prec:1,fil:FIL0.map(f=>f[0]),fname:FIL0.map(f=>f[1]),
   cat:null,filS:1,reefT:80,alt:500,altOn:true,src:'auto',dem:'mnt',sea:'flat',autoFil:true,skin:1.2,tol:0.2,minA:10,floor:2,small:'grow',smooth:1,bld:1,bands:null,lay:false,dc:'auto',coast:0,trees:true,treeD:1.2,pal:'lagon'};
 const st=Object.assign({},DEF,load());if(st.mode==='mono')st.mode='ams';
 function load(){try{return JSON.parse(localStorage.getItem('relief3d-v9')||'{}')}catch(e){return{}}}
@@ -670,34 +677,43 @@ function parts(){
   const {bc,bv}=G,isB=k=>bc[k]>0,top=v=>H[v]+bv[v];
   if(st.mode==='mono'){const f0=bandsSorted()[0].f,out=[{name:'Relief',f:f0,m:solid(inside,v=>H[v],()=>0,{flatBottom:true})}];
     if(G.nbc)out.push({name:'Bâtiments',f:f0,m:solid(isB,top,v=>H[v]-0.4)});return out}
-  if(st.mode==='kit'){const cf0=G.cf,cut=G.clip||(()=>true),cf=G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0,fl=Math.min(st.floor,st.base-0.6),out=[],g2=st.tol/2;
-    // every boundary between two plates gets the full gap: each side moves back by half of it; colours of one plate touch without gap
-    // inside a plate the colours are stacked: one colour is the body, the others are a skin on top of it
-    const P0=plOf(st.filS),plC=k=>cf[k]<0?-1:plOf(cf[k]),skin=Math.max(0.4,st.skin),split=v=>Math.max(H[v]-skin,(H[v]+fl)/2);
-    const tp=f=>v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0),area={};for(let k=0;k<cf.length;k++)if(cf[k]>=0)area[cf[k]]=(area[cf[k]]||0)+1;
-    const plates=[...new Set(Object.keys(area).map(f=>plOf(+f)))].sort((x,y)=>(x===P0?-1:y===P0?1:x-y));
-    for(const P of plates){const fs=Object.keys(area).map(Number).filter(f=>plOf(f)===P),grp=k=>plC(k)===P,job='p'+P;
-      const body=P===P0?st.filS:fs.reduce((x,y)=>area[y]>area[x]?y:x),bot=P===P0?()=>Math.max(0,fl-0.3):()=>fl,nm=f=>st.fname[f]||('Filament '+(f+1));
-      if(P===P0)out.push({name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true}),job});
-      if(fs.length===1){const f=fs[0],m=solid(grp,tp(f),bot,{flatBottom:true,shrink:g2,grp});if(m.I.length)out.push({name:P===P0?'Socle relief':nm(f),f,m,job});}
-      else{const m=solid(grp,split,bot,{flatBottom:true,shrink:g2,grp});if(m.I.length)out.push({name:(P===P0?'Socle':'Corps')+' '+nm(body).toLowerCase(),f:body,m,job});
-        for(const f of [body,...fs.filter(x=>x!==body)]){const sk=solid(k=>cf[k]===f,tp(f),split,{shrink:g2,grp});if(sk.I.length)out.push({name:nm(f),f,m:sk,job})}}
-      if(P===P0&&G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS&&st.filS!==st.cat[6],top,v=>H[v]-0.3,{shrink:g2,keep:grp});if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job})}}
-    return out}
-  const skin=Math.min(st.skin,st.base-0.4),out=[];
-  out.push({name:'Socle',f:st.filS,m:solid(inside,v=>H[v]-skin,()=>0,{flatBottom:true})});
-  const cf=G.cf;
-  if(G.nbc){const m=solid(isB,top,v=>H[v]-skin);if(m.I.length)out.push({name:'Bâtiments',f:st.cat[6],m})}
-  for(let f=0;f<st.nfil;f++){const m=solid(k=>cf[k]===f&&!isB(k),v=>H[v],v=>H[v]-skin);
-    if(m.I.length)out.push({name:st.fname[f]||('Filament '+(f+1)),f,m})}
+  // AMS and « pièces à coller » are built the same way: a floor in the fond colour, then every colour is a column
+  // from the floor up to the surface. AMS: no gap, one object, everything printed at once.
+  // Pièces à coller: a gap between plates (each side moves back by half of it), one 3MF per plate.
+  const kit=st.mode==='kit',cf0=G.cf,cut=kit&&G.clip||(()=>true),cf=kit&&G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0;
+  const fl=Math.min(st.floor,st.base-0.6),g2=kit?st.tol/2:0,out=[],{N,V,E}=G;
+  const pl=f=>kit?plOf(f):1,P0=pl(st.filS),plC=k=>cf[k]<0?-1:pl(cf[k]),nm=f=>st.fname[f]||('Filament '+(f+1));
+  const tp=f=>v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0);
+  // the sea never rises above sea level (a water cell touching the land would slope up to it); lakes keep their height
+  const Hs=st.base+(0-G.mn)*G.k,sea=k=>{if(cl[k]===7)return true;if(cl[k]!==5)return false;const i=k%N,j=(k-i)/N;return Math.min(E[j*V+i],E[j*V+i+1],E[(j+1)*V+i],E[(j+1)*V+i+1])<=0.5};
+  // lakes (water above sea level): a layer of « lake » thickness laid on the colour that surrounds the lake, like a glued piece
+  const wF=new Set([st.cat[5],st.cat[7]]),lk=new Int16Array(cf.length).fill(-1),lt=Math.max(0.4,st.lake);
+  {const isL=k=>cf[k]>=0&&wF.has(cf[k])&&(cl[k]===5||cl[k]===7)&&!sea(k),seen=new Uint8Array(cf.length),q=[];
+    for(let s0=0;s0<cf.length;s0++){if(seen[s0]||!isL(s0))continue;const comp=[];q.length=0;q.push(s0);seen[s0]=1;const cnt=new Map();
+      while(q.length){const k=q.pop();comp.push(k);const i=k%N,j=(k-i)/N;
+        for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){const ii=i+a,jj=j+b;if(ii<0||jj<0||ii>=N||jj>=N)continue;const k2=jj*N+ii;
+          if(isL(k2)){if(!seen[k2]){seen[k2]=1;q.push(k2)}}else if(cf[k2]>=0&&!wF.has(cf[k2]))cnt.set(cf[k2],(cnt.get(cf[k2])||0)+1)}}
+      let g=st.filS,bn=0;for(const [f,n] of cnt)if(n>bn){bn=n;g=f}for(const k of comp)lk[k]=g}}
+  const lakeSplit=v=>Math.max(fl+0.2,H[v]-lt);
+  const area={};for(let k=0;k<cf.length;k++)if(cf[k]>=0)area[cf[k]]=(area[cf[k]]||0)+1;for(let k=0;k<cf.length;k++)if(lk[k]>=0)area[lk[k]]=area[lk[k]]||1;
+  const plates=[...new Set(Object.keys(area).map(f=>pl(+f)))].sort((x,y)=>(x===P0?-1:y===P0?1:x-y));
+  for(const P of plates){const fs=Object.keys(area).map(Number).filter(f=>pl(f)===P).sort((x,y)=>(x===st.filS?-1:y===st.filS?1:x-y)),job='p'+P,bot=()=>fl;
+    const grp=k=>plC(k)===P||(lk[k]>=0&&pl(lk[k])===P); // the colour under a lake belongs to this plate too: no gap with it
+    if(P===P0)out.push({name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true}),job});
+    for(const f of fs){const o={flatBottom:true,shrink:g2,grp};
+      const land=solid(k=>cf[k]===f&&!sea(k)&&lk[k]<0,tp(f),bot,o),water=solid(k=>cf[k]===f&&sea(k),v=>Math.min(H[v],Hs),bot,o);
+      if(land.I.length)out.push({name:nm(f),f,m:land,job});if(water.I.length)out.push({name:nm(f)+(land.I.length?' (mer)':''),f,m:water,job});
+      const under=solid(k=>lk[k]===f,lakeSplit,bot,{flatBottom:true,shrink:g2,grp});if(under.I.length)out.push({name:nm(f)+' (sous les lacs)',f,m:under,job});
+      const lake=solid(k=>lk[k]>=0&&cf[k]===f,v=>H[v],lakeSplit,{shrink:g2,grp:k=>plC(k)===P});if(lake.I.length)out.push({name:nm(f)+' (lacs)',f,m:lake,job})}
+    if(P===P0&&G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS&&st.filS!==st.cat[6],top,v=>H[v]-0.3,{shrink:g2,keep:grp});if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job})}}
   return out;
 }
-
 /* ---------- colours, bands ---------- */
 function defaults(){
   if(!st.cat||st.cat.length!==CATS.length)st.cat=CATS.map(c=>c.p.find(p=>p<st.nfil)??0);
   st.cat=st.cat.map((v,i)=>v<st.nfil?v:(CATS[i].p.find(p=>p<st.nfil)??0));
   if(st.filS>=st.nfil)st.filS=Math.min(1,st.nfil-1);
+  if(st.socleOwn)st.filS=st.nfil-1;
   if(!st.bands||!st.bands.length)autoBands();
   st.bands.forEach(b=>{if(b.f>=st.nfil)b.f=0});
 }
@@ -712,7 +728,8 @@ const grpOf=c=>GRP.findIndex(g=>g[0].includes(c));
 function shares(){const cnt=new Array(9).fill(0);let t=0;for(const c of G.cl)if(c!==255){cnt[c]++;t++}return cnt.map(v=>v/Math.max(1,t))}
 function autoAssign(){
   const sh=shares(),gs=GRP.map(g=>g[0].reduce((a,c)=>a+sh[c],0));
-  const present=GRP.map((_,i)=>i).filter(i=>gs[i]>.002),chosen=present.slice().sort((a,b)=>gs[b]*GRP[b][3]-gs[a]*GRP[a][3]).slice(0,st.nfil).sort((a,b)=>a-b);
+  const nT=st.socleOwn?Math.max(1,st.nfil-1):st.nfil; // a separate socle bobine is the last filament
+  const present=GRP.map((_,i)=>i).filter(i=>gs[i]>.002),chosen=present.slice().sort((a,b)=>gs[b]*GRP[b][3]-gs[a]*GRP[a][3]).slice(0,nT).sort((a,b)=>a-b);
   if(!chosen.length)return;
   chosen.forEach((g,f)=>{st.fil[f]=grpCol(g);st.fname[f]=st.pal==='ile'&&g===7?'Blanc sommets':GRP[g][2]});
   const big=chosen.reduce((a,b)=>gs[b]>gs[a]?b:a),slotOfCat=c=>{const g=grpOf(c),own=chosen.indexOf(g);if(own>=0)return own;
@@ -721,6 +738,8 @@ function autoAssign(){
   st.dropped=present.filter(g=>!chosen.includes(g)).map(g=>`${GRP[g][2]} fusionné avec ${st.fname[slotOfCat(GRP[g][0][0])]}`);
   const sea=chosen.indexOf(4),rock=chosen.indexOf(1),terre=chosen.indexOf(2);
   st.filS=gs[4]>.1&&sea>=0?sea:rock>=0?rock:terre>=0?terre:chosen.indexOf(big);
+  if(!st.socleOwn&&st.filSname){const i=st.fname.slice(0,st.nfil).indexOf(st.filSname);if(i>=0)st.filS=i} // the socle colour chosen by hand stays
+  if(st.socleOwn){st.filS=st.nfil-1;if(!/socle/i.test(st.fname[st.filS]||'')){st.fil[st.filS]='#1f1f1f';st.fname[st.filS]='Noir socle'}}
   st.bands=null;
 }
 function autoBands(){
@@ -763,12 +782,12 @@ function shade(m){m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,uni);
   sh.fragmentShader='uniform float uMode;uniform int uNb;uniform float uBz[8];uniform vec3 uBc[8];varying float vZ;\n'+sh.fragmentShader.replace('#include <map_fragment>',
   '#include <map_fragment>\nif(uMode>0.5){vec3 bc=uBc[0];for(int i=1;i<8;i++){if(i<uNb&&vZ>=uBz[i])bc=uBc[i];}diffuseColor.rgb=bc;}')};return m}
 const topMat=shade(new THREE.MeshStandardMaterial({roughness:.8,metalness:0}));
-const sideMat=shade(new THREE.MeshStandardMaterial({roughness:.85}));
+const sideMat=shade(new THREE.MeshStandardMaterial({roughness:.85,vertexColors:true,side:THREE.DoubleSide}));
 const bldMat=shade(new THREE.MeshStandardMaterial({roughness:.7,flatShading:true}));let bmesh=null;
 const plqMat=new THREE.MeshStandardMaterial({roughness:.7});
 let top,side,plq,tex;
 function redraw(){
-  if(!T.g)return;defaults();G=buildGrid();
+  if(!T.g)return;defaults();G=buildGrid();dropPview();
   const {N,V,H,cl,half,step}=G,lh=st.lh,q=z=>st.lay?Math.max(lh,Math.round(z/lh)*lh):z;
   const pos=new Float32Array(V*V*3),uv=new Float32Array(V*V*2);
   for(let v=0;v<V*V;v++){const i=v%V,j=Math.floor(v/V);pos[3*v]=-half+i*step;pos[3*v+1]=half-j*step;pos[3*v+2]=q(H[v]);uv[2*v]=i/N;uv[2*v+1]=1-j/N}
@@ -779,8 +798,14 @@ function redraw(){
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const c=cl[j*N+i];if(c===255)continue;const f=cols[G.cf[j*N+i]],o=4*((N-1-j)*N+i);px[o]=f[0];px[o+1]=f[1];px[o+2]=f[2];px[o+3]=255}
   if(tex)tex.dispose();tex=new THREE.DataTexture(px,N,N,THREE.RGBAFormat);tex.encoding=THREE.sRGBEncoding;tex.magFilter=tex.minFilter=THREE.NearestFilter;tex.needsUpdate=true;
   topMat.map=tex;topMat.needsUpdate=true;
-  const sm=solid(k=>cl[k]!==255,v=>q(H[v]),()=>0,{top:false,bottom:false});
-  const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(sm.P,3));sg.setIndex(new THREE.BufferAttribute(sm.I,1));sg.computeVertexNormals();
+  // sides as printed: the fond up to the floor, then each colour column up to the surface
+  const sp=[],sc=[],si=[],flr=Math.min(st.floor,st.base-0.6),out=(i,j)=>i<0||j<0||i>=N||j>=N||cl[j*N+i]===255,X=i=>-half+i*step,Y=j=>half-j*step;
+  const quad=(a,b,z0a,z0b,z1a,z1b,cell)=>{const n=sp.length/3;sp.push(X(a[0]),Y(a[1]),z0a,X(b[0]),Y(b[1]),z0b,X(b[0]),Y(b[1]),z1b,X(a[0]),Y(a[1]),z1a);sc.push(cell,cell,cell,cell);si.push(n,n+1,n+2,n,n+2,n+3)};
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=j*N+i;if(cl[k]===255)continue;
+    for(const [di,dj,a,b] of [[0,-1,[i,j],[i+1,j]],[0,1,[i+1,j+1],[i,j+1]],[-1,0,[i,j+1],[i,j]],[1,0,[i+1,j],[i+1,j+1]]]){if(!out(i+di,j+dj))continue;
+      const ha=q(H[a[1]*V+a[0]]),hb=q(H[b[1]*V+b[0]]),f0=Math.min(flr,ha,hb);quad(a,b,0,0,f0,f0,-1);quad(a,b,f0,f0,ha,hb,k)}}
+  const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(sp),3));sg.setAttribute('color',new THREE.BufferAttribute(new Float32Array(sp.length),3));
+  sg.setIndex(si);sg.computeVertexNormals();sg.userData.cells=Int32Array.from(sc);
   if(bmesh){grp.remove(bmesh);bmesh.geometry.dispose();bmesh=null}
   if(G.nbc){const bm=solid(k=>G.bc[k]>0,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false});
     const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
@@ -790,13 +815,41 @@ function redraw(){
   for(const o of [top,side]){o.castShadow=o.receiveShadow=true;grp.add(o)}
   paint();
 }
+/* show or hide colours: with a colour hidden, the view shows the printed parts, one mesh per part */
+const hid=new Set();let pview=null;
+function visUI(){if(!G||st.mode==='mono'){$('vis').innerHTML='';return}
+  const used=new Set([st.filS]);for(const f of G.cf)if(f>=0)used.add(f);
+  const nL=Math.max(1,Math.ceil(G.hmax/st.lh));if(layCut>nL||layCut<1)layCut=nL;
+  $('vis').innerHTML='<b>Couleurs affichées</b>'+[...used].sort((a,b)=>a-b).map(f=>`<label><input type="checkbox" data-v="${f}"${hid.has(f)?'':' checked'}><span style="background:${esc(st.fil[f])}"></span>${esc(st.fname[f])}${f===st.filS?' (socle)':''}</label>`).join('')+
+    `<b style="margin-top:6px">Couches</b><input type="range" id="layR" min="1" max="${nL}" value="${layCut}" aria-label="Afficher jusqu’à la couche"><span class="lv" id="layV"></span>`;layText()}
+let layCut=0;const clipP=new THREE.Plane();R3.localClippingEnabled=true;
+function layText(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh));$('layV').textContent=layCut>=nL?`toutes (${nL})`:`jusqu’à la couche ${layCut} sur ${nL} · Z ${nf(layCut*st.lh,2)} mm`}
+function applyClip(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh)),on=layCut<nL;grp.updateMatrixWorld(true);
+  const p=grp.localToWorld(new THREE.Vector3(0,0,layCut*st.lh)),n=new THREE.Vector3(0,0,-1).transformDirection(grp.matrixWorld);clipP.setFromNormalAndCoplanarPoint(n,p);
+  const ms=[topMat,sideMat,bldMat,...(pview?pview.children.map(m=>m.material):[])];for(const m of ms){m.clippingPlanes=on?[clipP]:null;m.needsUpdate=true}
+  if(plq)plq.visible=!on}
+$('vis').oninput=e=>{if(e.target.id!=='layR')return;const was=layCut<Math.ceil(G.hmax/st.lh);layCut=+e.target.value;layText();
+  const now=layCut<Math.ceil(G.hmax/st.lh);if(now!==was)updView();else applyClip()};
+$('vis').onchange=e=>{const f=e.target.dataset.v;if(f===undefined)return;if(e.target.checked)hid.delete(+f);else hid.add(+f);updView()};
+function dropPview(){if(pview){grp.remove(pview);pview.children.forEach(o=>{o.geometry.dispose();o.material.dispose()});pview=null}}
+async function updView(){const on=(hid.size>0||layCut<Math.ceil(G.hmax/st.lh))&&st.mode!=='mono';
+  if(on&&!pview)await busy('Préparation de la vue par couleur…',async()=>{pview=new THREE.Group();
+    for(const p of parts()){if(!p.m.I.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(p.m.P,3));g.setIndex(new THREE.BufferAttribute(p.m.I,1));g.computeVertexNormals();
+      const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:st.fil[p.f],roughness:.8,flatShading:true,side:THREE.DoubleSide}));m.userData.f=p.f;m.castShadow=m.receiveShadow=true;pview.add(m)}
+    grp.add(pview)});
+  if(pview){pview.visible=on;pview.children.forEach(m=>{m.visible=!hid.has(m.userData.f);m.material.color.set(st.fil[m.userData.f])})}
+  for(const o of [top,side,bmesh])if(o)o.visible=!on;applyClip()}
 function paint(){ // colours only
   if(!G)return;
   const mono=st.mode==='mono';uni.uMode.value=mono?1:0;
   if(mono){const b=[{z:0,f:bandsSorted()[0].f},...bandLayers()];uni.uNb.value=Math.min(8,b.length);
     b.slice(0,8).forEach((x,i)=>{uni.uBz.value[i]=x.z;uni.uBc.value[i].set(st.fil[x.f])})}
-  sideMat.color.set(st.fil[mono?bandsSorted()[0].f:st.filS]);bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);
-  plaque();light();stats();legend();
+  sideMat.color.set('#ffffff');
+  if(side){const ca=side.geometry.getAttribute('color'),cells=side.geometry.userData.cells,c=new THREE.Color(),cache={};
+    const colOf=f=>cache[f]||(cache[f]=new THREE.Color(st.fil[f]));
+    for(let n=0;n<cells.length;n++){const k=cells[n];if(mono)c.setRGB(1,1,1);else c.copy(colOf(k<0?st.filS:G.cf[k]<0?st.filS:G.cf[k]));ca.setXYZ(n,c.r,c.g,c.b)}
+    ca.needsUpdate=true}bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);
+  plaque();light();stats();legend();visUI();updView();
 }
 function plaque(){if(!T.g)return;
   if(plq){scene.remove(plq);plq.geometry.dispose();plq.material.forEach(m=>m.map&&m.map.dispose())}
@@ -855,7 +908,7 @@ function stats(){if(!G)return;
   if(st.mode==='kit'){const fl=Math.min(st.floor,st.base-0.6),P0=plOf(st.filS),inUse=new Set();for(const f of G.cf)if(f>=0)inUse.add(f);
     const cols=P=>[...inUse].filter(f=>plOf(f)===P).sort((a,b)=>(a===st.filS?-1:b===st.filS?1:0)).map(f=>st.fname[f].toLowerCase()),pls=[...new Set([...inUse].map(plOf))].sort((a,b)=>(a===P0?-1:b===P0?1:a-b));
     const pc=pls.map(P=>P===P0?`plateau ${P} : le socle (${cols(P).join(' + ')})`:`plateau ${P} : ${G.pieces[P]||0} pièce${(G.pieces[P]||0)>1?'s':''} (${cols(P).join(' + ')})`);
-    $('kitN').textContent=`À imprimer : ${pc.join(' ; ')}. Dans un plateau à plusieurs couleurs, la première fait le corps et les autres une peau de ${nf(Math.max(0.4,st.skin),1)} mm posée dessus. `+
+    $('kitN').textContent=`À imprimer : ${pc.join(' ; ')}. Dans un plateau à plusieurs couleurs, chaque couleur part du fond et les couleurs sont soudées entre elles, sans jeu. `+
       (G.grown?`${nf(G.grown)} petite${G.grown>1?'s':''} zone${G.grown>1?'s':''} agrandie${G.grown>1?'s':''} jusqu’à ${nf(st.minA)} mm² (de 1,5 mm au plus) pour rester visible${G.grown>1?'s':''}. `:'')+(G.merged?`${nf(G.merged)} zone${G.merged>1?'s':''} plus petite${G.merged>1?'s':''} que ${nf(st.minA)} mm² ${G.merged>1?'prennent':'prend'} la couleur qui l’entoure. `:'')+
       `Les logements ont un fond à ${nf(fl,1)} mm. Entre deux couleurs, il reste un espace de ${nf(st.tol,2)} mm (chaque côté recule de ${nf(st.tol/2,2)} mm), partout pareil : socle et pièces, pièces entre elles. Bords extérieurs de la maquette non réduits.`}
   $('dlN').textContent=st.mode==='kit'
@@ -871,7 +924,7 @@ function legend(){
 }
 
 /* ---------- UI ---------- */
-const fmt={coastV:v=>+v?nf(+v,1)+' mm':'aucune',treeDV:v=>nf(+v,1)+' mm',bldV:v=>+v?'réelle × '+nf(+v,1):'à plat (couleur seule)',sizeV:v=>v+' mm',exagV:v=>'×'+nf(v,1),baseV:v=>v+' mm',cropV:v=>v+' %',rotV:v=>v+'°',sunV:v=>v+'°',wkmV:v=>v+' km',skinV:v=>nf(v,1)+' mm',tolV:v=>nf(+v,2)+' mm',minAV:v=>(+v?nf(+v)+' mm²':'toutes'),floorV:v=>nf(+v,1)+' mm',reefTV:v=>v,altV:v=>nf(v)+' m',smoothV:v=>['aucun','léger','moyen','fort','très fort'][v]};
+const fmt={lakeV:v=>nf(+v,1)+' mm',coastV:v=>+v?nf(+v,1)+' mm':'aucune',treeDV:v=>nf(+v,1)+' mm',bldV:v=>+v?'réelle × '+nf(+v,1):'à plat (couleur seule)',sizeV:v=>v+' mm',exagV:v=>'×'+nf(v,1),baseV:v=>v+' mm',cropV:v=>v+' %',rotV:v=>v+'°',sunV:v=>v+'°',wkmV:v=>v+' km',skinV:v=>nf(v,1)+' mm',tolV:v=>nf(+v,2)+' mm',minAV:v=>(+v?nf(+v)+' mm²':'toutes'),floorV:v=>nf(+v,1)+' mm',reefTV:v=>v,altV:v=>nf(v)+' m',smoothV:v=>['aucun','léger','moyen','fort','très fort'][v]};
 function dms(v,p,n){const a=Math.abs(v),d=Math.floor(a),m=Math.floor((a-d)*60),s=Math.round(((a-d)*60-m)*60);return `${d}°${String(m).padStart(2,'0')}′${String(s).padStart(2,'0')}″ ${v>=0?p:n}`}
 function setTerrain(t){
   T=t;st.crop=100*t.frame/t.w;
@@ -905,11 +958,11 @@ function mark(){
   $('modeN').textContent=st.mode==='kit'
     ?`Chaque couleur est imprimée à part, sans changement de filament : un socle avec des logements, et des pièces à fond plat à insérer et coller. Aucun support nécessaire.`
     :st.mode==='ams'
-    ?`Chaque zone du terrain reçoit son filament : le ${p.ms||'système multicolore'} change de couleur à l'intérieur d'une même couche. Seule une peau en surface est colorée, pour limiter les purges.`
+    ?`Chaque couleur est une colonne qui part du fond et monte jusqu’à la surface, comme les pièces à coller mais soudées et imprimées en une fois avec le ${p.ms||'système multicolore'}. Une couleur s’arrête dès qu’elle n’est plus utilisée en hauteur : pas de bleu au-dessus du niveau de la mer (sauf les lacs), et moins de changements de bobine en haut de la maquette.`
     :`Une seule buse, un filament à la fois : la couleur change par tranches d'altitude, avec une pause à la bonne couche pour changer de bobine.`;
-  $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=st.mode==='mono';$('kitBox').hidden=st.mode!=='kit';
+  $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=true;$('kitBox').hidden=st.mode!=='kit';
 }
-for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD']){
+for(const id of ['size','exag','base','rot','sun','skin','smooth','bld','reefT','alt','tol','minA','floor','coast','treeD','lake']){
   const el=$(id);el.value=st[id];$(id+'V').textContent=fmt[id+'V'](st[id]);
   el.oninput=()=>{st[id]=+el.value;$(id+'V').textContent=fmt[id+'V'](el.value);if(id==='sun')light();
     else{clearTimeout(el.t);el.t=setTimeout(()=>{redraw();if((id==='reefT'||id==='alt')&&st.autoFil){autoAssign();if(id==='alt')st.bands=null;uiColors();redraw()}if(id==='size')fit();if(id==='rot')drawFrame()},id==='size'||id==='crop'?120:30)}save()}}
@@ -932,9 +985,9 @@ function opts(sel){return Array.from({length:st.nfil},(_,f)=>`<option value="${f
 function uiColors(){
   defaults();
   const kp=st.mode==='kit';
-  $('fils').innerHTML=(kp?'<p class="note">Plateau : les couleurs d’un même plateau s’impriment ensemble (un 3MF) ; une couleur fait le corps des pièces, les autres sont posées dessus en peau. Le plateau du fond est le socle.</p>':'')+Array.from({length:st.nfil},(_,f)=>`<div class="fil${kp?' pl':''}"><i>${f+1}</i><input type="color" data-f="${f}" value="${esc(st.fil[f])}" aria-label="Couleur du filament ${f+1}"><input type="text" data-n="${f}" value="${esc(st.fname[f])}" aria-label="Nom du filament ${f+1}">${kp?`<select data-p="${f}" aria-label="Plateau du filament ${f+1}">${Array.from({length:st.nfil},(_,n)=>`<option value="${n+1}"${plOf(f)===n+1?' selected':''}>Plateau ${n+1}</option>`).join('')}</select>`:''}</div>`).join('');
+  $('fils').innerHTML=(kp?'<p class="note">Plateau : les couleurs d’un même plateau s’impriment ensemble (un 3MF, avec l’AMS), soudées entre elles ; chaque couleur part du fond. Le plateau du fond est le socle.</p>':'')+Array.from({length:st.nfil},(_,f)=>`<div class="fil${kp?' pl':''}"><i>${f+1}</i><input type="color" data-f="${f}" value="${esc(st.fil[f])}" aria-label="Couleur du filament ${f+1}"><input type="text" data-n="${f}" value="${esc(st.fname[f])}" aria-label="Nom du filament ${f+1}">${kp?`<select data-p="${f}" aria-label="Plateau du filament ${f+1}">${Array.from({length:st.nfil},(_,n)=>`<option value="${n+1}"${plOf(f)===n+1?' selected':''}>Plateau ${n+1}</option>`).join('')}</select>`:''}</div>`).join('');
   $('cats').innerHTML=CATS.map((c,i)=>`<div class="cat"><div>${esc(c.n)}</div><div class="pct"></div><select data-c="${i}" aria-label="Filament pour ${esc(c.n)}">${opts(st.cat[i])}</select></div>`).join('');
-  $('filS').innerHTML=opts(st.filS);
+  $('filS').innerHTML=opts(st.filS);$('filS').disabled=st.socleOwn;
   const b=st.bands;
   $('bands').innerHTML=b.map((x,i)=>`<div class="band">${i?`<input type="number" data-a="${i}" value="${x.a??''}" step="10" aria-label="Altitude de début, en mètres">`:'<div>Base du modèle</div>'}<select data-b="${i}" aria-label="Filament de la tranche">${opts(x.f)}</select>${i?`<button class="sm" data-x="${i}" aria-label="Supprimer la tranche">✕</button>`:'<span></span>'}</div>`).join('');
   if(G)paint();
@@ -943,7 +996,10 @@ $('fils').onchange=e=>{const p=e.target.dataset.p;if(p!==undefined){st.plates=Ar
 $('fils').oninput=e=>{const f=e.target.dataset.f,n=e.target.dataset.n;if(f!==undefined){st.fil[f]=e.target.value;manual();redrawColors()}if(n!==undefined){st.fname[n]=e.target.value;clearTimeout($('fils').t);$('fils').t=setTimeout(()=>{uiColors();save()},500)}};
 function redrawColors(){clearTimeout(redrawColors.t);redrawColors.t=setTimeout(()=>{redraw();save()},60)}
 $('cats').onchange=e=>{const c=e.target.dataset.c;if(c!==undefined){st.cat[c]=+e.target.value;manual();redraw();save()}};
-$('filS').onchange=()=>{st.filS=+$('filS').value;if(st.mode==='kit'){uiColors();redraw()}else paint();save()};
+$('socleOwn').checked=st.socleOwn;
+$('socleOwn').onchange=()=>{st.socleOwn=$('socleOwn').checked;st.nfil=Math.max(1,Math.min(16,st.nfil+(st.socleOwn?1:-1)));$('nfil').value=st.nfil;
+  if(st.socleOwn){st.filS=st.nfil-1;st.fil[st.filS]='#1f1f1f';st.fname[st.filS]='Noir socle'}defaults();if(st.autoFil)autoAssign();uiColors();redraw();save()};
+$('filS').onchange=()=>{st.filS=+$('filS').value;st.filSname=st.fname[st.filS];if(st.mode==='kit'){uiColors();redraw()}else paint();save()};
 $('bands').onchange=e=>{const a=e.target.dataset.a,b=e.target.dataset.b;if(a!==undefined)st.bands[a].a=+e.target.value;if(b!==undefined)st.bands[b].f=+e.target.value;paint();save()};
 $('bands').onclick=e=>{const x=e.target.closest('[data-x]');if(x){st.bands.splice(+x.dataset.x,1);uiColors();save()}};
 $('addB').onclick=()=>{const last=bandsSorted().slice(-1)[0];st.bands.push({a:Math.round(((last.a??G.mn)+G.mx)/2/10)*10,f:Math.min(st.nfil-1,last.f+1)});uiColors();save()};
