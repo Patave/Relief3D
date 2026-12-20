@@ -27,7 +27,7 @@ h3{font-size:18px;font-weight:600;margin:16px 0 6px}
 .legend{position:absolute;right:20px;top:120px;display:grid;gap:4px;font-size:13px;color:#dfe5e8;pointer-events:none;text-align:right}
 .vis{position:absolute;left:16px;top:150px;display:flex;flex-direction:column;gap:3px;font-size:13px;color:#dfe5e8;background:#151a1dcc;border:1px solid #fff2;border-radius:10px;padding:8px 10px;max-width:230px;z-index:2}
 .vis b{font-size:12px;font-weight:600;color:#aab4b9;margin-bottom:2px}.vis label{display:flex;align-items:center;gap:6px;cursor:pointer;margin:0;font-size:13px;color:#dfe5e8}
-.vis span{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid #fff4;flex:none}.vis input{margin:0;accent-color:#9fd3c7}.vis input[type=range]{width:190px;margin-top:2px}.vis .lv{display:block;max-width:200px;font-size:12px;line-height:1.35;color:#aab4b9}
+.vis span{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid #fff4;flex:none}.vis input{margin:0;accent-color:#9fd3c7}.vis input[type=range]{width:190px;margin-top:2px}.vis .lv{display:block;width:auto;height:auto;border:0;border-radius:0;max-width:200px;font-size:12px;line-height:1.35;color:#aab4b9}
 .legend span{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:6px;vertical-align:-1px;border:1px solid #fff4}
 .hint{font-size:13px;color:#aab4b9;text-align:right}
 #busy{position:absolute;inset:0;display:none;place-items:center;background:#151a1dcc;font-size:18px;z-index:5;text-align:center;padding:20px}
@@ -634,15 +634,16 @@ function solid(mask,top,bot,opt={}){
         dx=Math.sign(sx)*tol;dy=Math.sign(sy)*tol}
       P.push3(-half+vi*step+dx,half-vj*step+dy,b?bot(v):top(v))}return m[v]};
   const flat=opt.flatBottom&&window.earcut,edges=new Map();
-  for(let j=0;j<N;j++)for(let i=0;i<N;i++){if(!mask(j*N+i))continue;
+  const ftop=opt.flatTop&&window.earcut,tedges=new Map(),bx=opt.box||[0,N-1,0,N-1];
+  for(let j=bx[2];j<=bx[3];j++)for(let i=bx[0];i<=bx[1];i++){if(!mask(j*N+i))continue;
     const a=j*V+i,b=a+1,c=a+V,d=c+1,t=v=>vx(v,i,j,0),u=v=>vx(v,i,j,1);
-    const wall=(p,q)=>{const up=u(p),uq=u(q);I.push(up,uq,t(q),up,t(q),t(p));if(flat)edges.set(up,uq)};
-    if(opt.top!==false)I.push(t(c),t(d),t(b),t(c),t(b),t(a));
+    const wall=(p,q)=>{const up=u(p),uq=u(q),tp=t(p),tq=t(q);I.push(up,uq,tq,up,tq,tp);if(flat)edges.set(up,uq);if(ftop)tedges.set(tp,tq)};
+    if(opt.top!==false&&!ftop)I.push(t(c),t(d),t(b),t(c),t(b),t(a));
     if(opt.bottom!==false&&!flat)I.push(u(c),u(b),u(d),u(c),u(a),u(b));
     if(opt.walls!==false){
       if(!inn(i-1,j))wall(a,c);if(!inn(i,j+1))wall(c,d);if(!inn(i+1,j))wall(d,b);if(!inn(i,j-1))wall(b,a)}}
   let Pa=P.out();
-  if(flat){ // trace the outline loop(s) and triangulate
+  const cap=(edges,up,gridCap)=>{ // trace the outline loop(s) and triangulate
     const i0=I.n;let fail=false;
     const loops=[],seen=new Set();
     for(const s0 of edges.keys()){if(seen.has(s0))continue;const L=[];let v=s0;while(v!==undefined&&!seen.has(v)){seen.add(v);L.push(v);v=edges.get(v)}loops.push(L)}
@@ -664,14 +665,37 @@ function solid(mask,top,bot,opt={}){
       const tr=earcut(xy,hi);if(tr.length/3!==ids.length+2*hs.length-2)fail=true;
       for(let k=0;k<tr.length;k+=3){let A=ids[tr[k]],B=ids[tr[k+1]],C=ids[tr[k+2]];
         const cz=(Pa[3*B]-Pa[3*A])*(Pa[3*C+1]-Pa[3*A+1])-(Pa[3*B+1]-Pa[3*A+1])*(Pa[3*C]-Pa[3*A]);
-        if(cz>0)[B,C]=[C,B];I.push(A,B,C)}};
+        if(up?cz<0:cz>0)[B,C]=[C,B];I.push(A,B,C)}};
     for(const o of outs)tri(o.L,o.h)}
-    if(fail){ // earcut gave up on an outline: fall back to one bottom square per cell
-      I.trunc(i0);for(let j=0;j<N;j++)for(let i=0;i<N;i++){if(!mask(j*N+i))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,u=v=>vx(v,i,j,1);I.push(u(c),u(b),u(d),u(c),u(a),u(b))}
-      Pa=P.out()}
-  }
+    if(fail){I.trunc(i0);gridCap();Pa=P.out()}}; // earcut gave up on an outline: one square per cell
+  if(flat)cap(edges,false,()=>{for(let j=bx[2];j<=bx[3];j++)for(let i=bx[0];i<=bx[1];i++){if(!mask(j*N+i))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,u=v=>vx(v,i,j,1);I.push(u(c),u(b),u(d),u(c),u(a),u(b))}});
+  if(ftop)cap(tedges,true,()=>{for(let j=bx[2];j<=bx[3];j++)for(let i=bx[0];i<=bx[1];i++){if(!mask(j*N+i))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,t=v=>vx(v,i,j,0);I.push(t(c),t(d),t(b),t(c),t(b),t(a))}});
   return {P:Pa,I:I.out()};
 }
+// AMS: colours stacked by height. Each area of one colour starts just under its lowest point and rests on the lower
+// colour next to it (the sea goes down to the floor; a lake is a layer of « lake » thickness). Brown summits start at
+// their altitude on top of the green, the green starts at sea level on top of the blue: few colours per layer.
+function strataPlan(){const {H,cl,E,N,V}=G,cf=G.cf,lh=st.lh,NN=N*N,cid=new Int32Array(NN).fill(-1),comps=[],q=new Int32Array(NN);
+    const fl=Math.min(st.floor,st.base-0.6),lt=Math.max(0.4,st.lake),wF=new Set([st.cat[5],st.cat[7]]);
+    const Hs=st.base+(0-G.mn)*G.k,sea=k=>{if(cl[k]===7)return true;if(cl[k]!==5)return false;const i=k%N,j=(k-i)/N;return Math.min(E[j*V+i],E[j*V+i+1],E[(j+1)*V+i],E[(j+1)*V+i+1])<=0.5};
+    const gnd=(k,v)=>sea(k)?Math.min(H[v],Hs):H[v];
+    for(let s0=0;s0<NN;s0++){if(cf[s0]<0||cid[s0]>=0)continue;const f=cf[s0],sf=sea(s0),id=comps.length;let h=0,t=0;q[t++]=s0;cid[s0]=id;
+      while(h<t){const k=q[h++],i=k%N,j=(k-i)/N;for(const k2 of [i>0?k-1:-1,i<N-1?k+1:-1,j>0?k-N:-1,j<N-1?k+N:-1])if(k2>=0&&cid[k2]<0&&cf[k2]===f&&sea(k2)===sf){cid[k2]=id;q[t++]=k2}}
+      let mn=1e9,i0=N,i1=0,j0=N,j1=0;const cells=Array.from(q.subarray(0,t));
+      for(const k of cells){const i=k%N,j=(k-i)/N;if(i<i0)i0=i;if(i>i1)i1=i;if(j<j0)j0=j;if(j>j1)j1=j;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])mn=Math.min(mn,gnd(k,v))}
+      const lake=!sf&&wF.has(f)&&(cl[s0]===5||cl[s0]===7);
+      comps.push({f,sea:sf,cells,box:[i0,i1,j0,j1],z:sf?fl:Math.max(fl,lake?Math.floor((mn-lt)/lh)*lh:Math.floor((mn-lh)/lh)*lh),under:-1})}
+    // border length between neighbouring areas
+    const nbr=comps.map(()=>new Map());
+    for(let k=0;k<NN;k++){const c=cid[k];if(c<0)continue;const i=k%N;for(const k2 of [i<N-1?k+1:-1,k+N<NN?k+N:-1]){if(k2<0)continue;const d=cid[k2];if(d<0||d===c)continue;nbr[c].set(d,(nbr[c].get(d)||0)+1);nbr[d].set(c,(nbr[d].get(c)||0)+1)}}
+    const order=comps.map((_,n)=>n).sort((a,b)=>comps[a].z-comps[b].z);
+    for(const n of order){const c=comps[n];if(c.z<=fl+1e-6){c.z=fl;continue}let best=-1,bn=0;
+      for(const [d,cnt] of nbr[n]){const D=comps[d];if(D.z<c.z-1e-6&&D.under!==-2&&cnt>bn){bn=cnt;best=d}}
+      if(best<0)c.z=fl;else c.under=best}
+    return {cid,comps,fl}}
+// the colours of one cell's column, from the floor up: [[filament, bottom, top], …], the last one up to the surface
+function strataStack(plan,k){const c=plan.cid[k];if(c<0)return [];const out=[];let C=plan.comps[c],hi=null;
+  for(let g=0;C&&g<60;g++){out.push([C.f,C.z,hi]);hi=C.z;C=C.under>=0?plan.comps[C.under]:null}return out.reverse()}
 function parts(){
   const {H,cl}=G,inside=k=>cl[k]!==255;
   const {bc,bv}=G,isB=k=>bc[k]>0,top=v=>H[v]+bv[v];
@@ -695,11 +719,31 @@ function parts(){
           if(isL(k2)){if(!seen[k2]){seen[k2]=1;q.push(k2)}}else if(cf[k2]>=0&&!wF.has(cf[k2]))cnt.set(cf[k2],(cnt.get(cf[k2])||0)+1)}}
       let g=st.filS,bn=0;for(const [f,n] of cnt)if(n>bn){bn=n;g=f}for(const k of comp)lk[k]=g}}
   const lakeSplit=v=>Math.max(fl+0.2,H[v]-lt);
+  // AMS: colours stacked by height. Each area of one colour starts just under its lowest point and rests on the lower
+  // colour next to it (the sea goes down to the floor; a lake is a layer of « lake » thickness). Brown summits start at
+  // their altitude on top of the green, the green starts at sea level on top of the blue: few colours per layer.
+  function strata(){const NN=N*N,{comps}=strataPlan();
+    // slabs: under each area, the chain of lower colours down to the floor
+    const groups=new Map(),add=(key,f,zlo,zhi,topF,k)=>{let g=groups.get(key);if(!g){g={f,zlo,zhi,topF,cells:[],box:[N,0,N,0]};groups.set(key,g)}
+      g.cells.push(k);const i=k%N,j=(k-i)/N;if(i<g.box[0])g.box[0]=i;if(i>g.box[1])g.box[1]=i;if(j<g.box[2])g.box[2]=j;if(j>g.box[3])g.box[3]=j};
+    comps.forEach((c,n)=>{for(const k of c.cells){add(`t|${c.f}|${c.z}|${c.sea?1:0}`,c.f,c.z,null,c.sea?'sea':'land',k);
+      let hi=c.z,u=c.under,guard=0;while(u>=0&&guard++<50){const U=comps[u];add(`s|${U.f}|${U.z}|${hi}`,U.f,U.z,hi,null,k);hi=U.z;u=U.under}}});
+    G.strataInfo=comps.map(c=>[c.f,+c.z.toFixed(2),c.cells.length,c.sea?1:0]);
+    const out=[{name:'Socle',f:st.filS,m:solid(inside,()=>fl,()=>0,{flatBottom:true,flatTop:true}),job:'p1'}],byF={};
+    const m=new Uint8Array(NN),mk=k=>m[k]===1;
+    for(const g of groups.values()){for(const k of g.cells)m[k]=1;
+      // a flat sea (every corner at sea level or above) gets a flat top: far fewer triangles
+      let flatSea=g.topF==='sea';if(flatSea)for(const k of g.cells){const i=k%N,j=(k-i)/N;if(Math.min(H[j*V+i],H[j*V+i+1],H[(j+1)*V+i],H[(j+1)*V+i+1])<Hs-1e-6){flatSea=false;break}}
+      const top=g.zhi!==null?()=>g.zhi:flatSea?()=>Hs:g.topF==='sea'?v=>Math.min(H[v],Hs):v=>H[v]+(bv[v]&&g.f===st.cat[6]?bv[v]:0);
+      const sm=solid(mk,top,()=>g.zlo,{flatBottom:true,flatTop:g.zhi!==null||flatSea,box:g.box});for(const k of g.cells)m[k]=0;if(sm.I.length)(byF[g.f]=byF[g.f]||[]).push(sm)}
+    for(const f in byF)out.push({name:nm(+f),f:+f,m:joinMesh(byF[f]),job:'p1'});
+    return out}
+  if(!kit)return strata();
   const area={};for(let k=0;k<cf.length;k++)if(cf[k]>=0)area[cf[k]]=(area[cf[k]]||0)+1;for(let k=0;k<cf.length;k++)if(lk[k]>=0)area[lk[k]]=area[lk[k]]||1;
   const plates=[...new Set(Object.keys(area).map(f=>pl(+f)))].sort((x,y)=>(x===P0?-1:y===P0?1:x-y));
   for(const P of plates){const fs=Object.keys(area).map(Number).filter(f=>pl(f)===P).sort((x,y)=>(x===st.filS?-1:y===st.filS?1:x-y)),job='p'+P,bot=()=>fl;
     const grp=k=>plC(k)===P||(lk[k]>=0&&pl(lk[k])===P); // the colour under a lake belongs to this plate too: no gap with it
-    if(P===P0)out.push({name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true}),job});
+    if(P===P0)out.push({name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true,flatTop:true}),job});
     for(const f of fs){const o={flatBottom:true,shrink:g2,grp};
       const land=solid(k=>cf[k]===f&&!sea(k)&&lk[k]<0,tp(f),bot,o),water=solid(k=>cf[k]===f&&sea(k),v=>Math.min(H[v],Hs),bot,o);
       if(land.I.length)out.push({name:nm(f),f,m:land,job});if(water.I.length)out.push({name:nm(f)+(land.I.length?' (mer)':''),f,m:water,job});
@@ -798,12 +842,16 @@ function redraw(){
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const c=cl[j*N+i];if(c===255)continue;const f=cols[G.cf[j*N+i]],o=4*((N-1-j)*N+i);px[o]=f[0];px[o+1]=f[1];px[o+2]=f[2];px[o+3]=255}
   if(tex)tex.dispose();tex=new THREE.DataTexture(px,N,N,THREE.RGBAFormat);tex.encoding=THREE.sRGBEncoding;tex.magFilter=tex.minFilter=THREE.NearestFilter;tex.needsUpdate=true;
   topMat.map=tex;topMat.needsUpdate=true;
-  // sides as printed: the fond up to the floor, then each colour column up to the surface
-  const sp=[],sc=[],si=[],flr=Math.min(st.floor,st.base-0.6),out=(i,j)=>i<0||j<0||i>=N||j>=N||cl[j*N+i]===255,X=i=>-half+i*step,Y=j=>half-j*step;
+  // sides as printed: the fond up to the floor, then (AMS) the colours stacked by height, or (pieces) each colour column
+  const plan=st.mode==='ams'?strataPlan():null,sp=[],sc=[],si=[],flr=Math.min(st.floor,st.base-0.6),out=(i,j)=>i<0||j<0||i>=N||j>=N||cl[j*N+i]===255,X=i=>-half+i*step,Y=j=>half-j*step;
   const quad=(a,b,z0a,z0b,z1a,z1b,cell)=>{const n=sp.length/3;sp.push(X(a[0]),Y(a[1]),z0a,X(b[0]),Y(b[1]),z0b,X(b[0]),Y(b[1]),z1b,X(a[0]),Y(a[1]),z1a);sc.push(cell,cell,cell,cell);si.push(n,n+1,n+2,n,n+2,n+3)};
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=j*N+i;if(cl[k]===255)continue;
     for(const [di,dj,a,b] of [[0,-1,[i,j],[i+1,j]],[0,1,[i+1,j+1],[i,j+1]],[-1,0,[i,j+1],[i,j]],[1,0,[i+1,j],[i+1,j+1]]]){if(!out(i+di,j+dj))continue;
-      const ha=q(H[a[1]*V+a[0]]),hb=q(H[b[1]*V+b[0]]),f0=Math.min(flr,ha,hb);quad(a,b,0,0,f0,f0,-1);quad(a,b,f0,f0,ha,hb,k)}}
+      const ha=q(H[a[1]*V+a[0]]),hb=q(H[b[1]*V+b[0]]),f0=Math.min(flr,ha,hb);quad(a,b,0,0,f0,f0,-1);
+      if(plan&&plan.cid[k]>=0){for(const [f,z0,z1] of strataStack(plan,k)){const lo=Math.max(f0,z0);
+          if(z1===null){if(Math.min(ha,hb)>lo)quad(a,b,Math.min(lo,ha),Math.min(lo,hb),ha,hb,-2-f)}
+          else{const za=Math.min(z1,ha),zb=Math.min(z1,hb);if(za>lo||zb>lo)quad(a,b,Math.min(lo,ha),Math.min(lo,hb),za,zb,-2-f)}}}
+      else quad(a,b,f0,f0,ha,hb,k)}}
   const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(sp),3));sg.setAttribute('color',new THREE.BufferAttribute(new Float32Array(sp.length),3));
   sg.setIndex(si);sg.computeVertexNormals();sg.userData.cells=Int32Array.from(sc);
   if(bmesh){grp.remove(bmesh);bmesh.geometry.dispose();bmesh=null}
@@ -847,7 +895,7 @@ function paint(){ // colours only
   sideMat.color.set('#ffffff');
   if(side){const ca=side.geometry.getAttribute('color'),cells=side.geometry.userData.cells,c=new THREE.Color(),cache={};
     const colOf=f=>cache[f]||(cache[f]=new THREE.Color(st.fil[f]));
-    for(let n=0;n<cells.length;n++){const k=cells[n];if(mono)c.setRGB(1,1,1);else c.copy(colOf(k<0?st.filS:G.cf[k]<0?st.filS:G.cf[k]));ca.setXYZ(n,c.r,c.g,c.b)}
+    for(let n=0;n<cells.length;n++){const k=cells[n];if(mono)c.setRGB(1,1,1);else c.copy(colOf(k<=-2?-2-k:k<0?st.filS:G.cf[k]<0?st.filS:G.cf[k]));ca.setXYZ(n,c.r,c.g,c.b)}
     ca.needsUpdate=true}bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);
   plaque();light();stats();legend();visUI();updView();
 }
@@ -958,7 +1006,7 @@ function mark(){
   $('modeN').textContent=st.mode==='kit'
     ?`Chaque couleur est imprimée à part, sans changement de filament : un socle avec des logements, et des pièces à fond plat à insérer et coller. Aucun support nécessaire.`
     :st.mode==='ams'
-    ?`Chaque couleur est une colonne qui part du fond et monte jusqu’à la surface, comme les pièces à coller mais soudées et imprimées en une fois avec le ${p.ms||'système multicolore'}. Une couleur s’arrête dès qu’elle n’est plus utilisée en hauteur : pas de bleu au-dessus du niveau de la mer (sauf les lacs), et moins de changements de bobine en haut de la maquette.`
+    ?`Les couleurs sont empilées par altitude et imprimées en une fois avec le ${p.ms||'système multicolore'} : chaque zone commence juste sous son point le plus bas et repose sur la couleur voisine plus basse. La mer descend jusqu’au fond, la végétation commence au niveau de la mer, le marron des sommets commence à l’altitude choisie, les lacs sont une couche posée sur le terrain. Résultat : peu de couleurs par couche, donc peu de changements de filament.`
     :`Une seule buse, un filament à la fois : la couleur change par tranches d'altitude, avec une pause à la bonne couche pour changer de bobine.`;
   $('amsBox').hidden=st.mode==='mono';$('monoBox').hidden=st.mode!=='mono';$('skinBox').hidden=true;$('kitBox').hidden=st.mode!=='kit';
 }
