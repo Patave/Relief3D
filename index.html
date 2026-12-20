@@ -319,7 +319,9 @@ const CATS=[
  {n:'Bâtiments',p:[5,1]},
  {n:'Haut-fond, récif, lagon',p:[4,1]},
  {n:'Altitude (sommets)',p:[3,1]},
- {n:'Routes',p:[11,5]}];
+ {n:'Routes',p:[11,5]},
+ {n:'Bâtiments remarquables (châteaux, églises, monuments)',p:[5,1]}];
+const isBld=c=>c===6||c===10; // ordinary and remarkable buildings
 const FIL0=[['#f2f2ef','Blanc'],['#8b8e90','Gris pierre'],['#2f5a32','Vert forêt'],['#7b5a3c','Brun terre'],['#3a7cc0','Bleu'],['#b4432f','Rouge brique'],['#8cb256','Vert clair'],['#1f1f1f','Noir'],['#d9c9a3','Sable'],['#5b6f7d','Ardoise'],['#c7d7c0','Vert pâle'],['#e0a050','Ocre'],['#6d4c8b','Violet'],['#a0a0a0','Gris clair'],['#4a3424','Noyer'],['#ffffff','Blanc pur']];
 
 const DEF={shape:'square',ratio:1.5,size:180,exag:1.4,base:6,crop:100,rot:0,sun:300,plq:true,wkm:5,lat:-12.780662,lon:45.232445,place:'Mamoudzou',urban:false,
@@ -387,10 +389,10 @@ async function fetchBDTOPO(lat,lon,wkm,n,c,onStep,bh){
     if(cls!==null&&!/Haie/.test(t))list.push({cls,pr:cls===4?4:2,segs:seg(f)})}
   onStep('eau et glaciers');
   for(const f of await wfs('surface_hydrographique',lat,lon,wkm,'nature,geometrie',20000)){const gl=/Glacier|névé/i.test(f.properties.nature||'');list.push({cls:gl?0:5,pr:gl?6:7,segs:seg(f)})}
-  let nb=0,many=false;
+  let nb=0,many=false,nrem=0;
   if(!st.urban){onStep('bâtiments');nb=await wfsCount('batiment',lat,lon,wkm).catch(()=>0);many=nb>25000}
   if(st.urban||many){onStep('zones habitées');for(const f of await wfs('zone_d_habitation',lat,lon,wkm,'',20000))list.push({cls:6,pr:8,segs:seg(f)});nb=0}
-  else if(nb){const b=await wfs('batiment',lat,lon,wkm,'',25000,(k,t)=>onStep(`bâtiments ${nf(k)} / ${nf(t)}`));nb=b.length;for(const f of b){const p=f.properties||{};list.push({cls:6,pr:9,segs:seg(f),h:+p.hauteur>0?+p.hauteur:+p.nombre_d_etages>0?3*p.nombre_d_etages:BDEF})}}
+  else if(nb){const b=await wfs('batiment',lat,lon,wkm,'',25000,(k,t)=>onStep(`bâtiments ${nf(k)} / ${nf(t)}`));nb=b.length;for(const f of b){const p=f.properties||{},rem=REMARQ.test(p.nature||'');if(rem)nrem++;list.push({cls:rem?10:6,pr:rem?10:9,segs:seg(f),h:+p.hauteur>0?+p.hauteur:+p.nombre_d_etages>0?3*p.nombre_d_etages:BDEF})}}
   rasterize(list,n,c,bh);
   // roads (lines): importance 1 (motorways) to 5 (small roads, tracks); paths (6) and tunnels left out
   onStep('routes');let roads=[];
@@ -399,9 +401,11 @@ async function fetchBDTOPO(lat,lon,wkm,n,c,onStep,bh){
       const ls=f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.type==='MultiLineString'?f.geometry.coordinates:[];
       for(const l of ls)roads.push({imp,w:+p.largeur_de_chaussee>0?+p.largeur_de_chaussee:imp<=2?8:imp<=4?6:4,pts:l.map(q=>[gx(q[0]),gy(q[1])])})}}
   catch(e){roads=null}
-  return {zones:list.length,nb,many,roads};
+  return {zones:list.length,nb,many,roads,nrem};
 }
 const BDEF=6; // m, when a building has no height
+// remarkable buildings: BD TOPO « nature » of the building (official listed monuments are not in the BD TOPO)
+const REMARQ=/Ch[aâ]teau|[EÉ]glise|Chapelle|Tour, donjon|Monument|Fort|Arc de triomphe|Ar[eè]ne|th[eé][aâ]tre antique|Moulin/i;
 function rasterize(list,n,c,bh){
   list.sort((a,b)=>a.pr-b.pr);
   for(const p of list){ // scanline fill, even-odd over all rings
@@ -410,11 +414,11 @@ function rasterize(list,n,c,bh){
       const xs=[];
       for(const rg of p.segs)for(let k=0;k<rg.length-1;k++){const a=rg[k],b=rg[k+1];if((a[1]>j)!==(b[1]>j))xs.push(a[0]+(j-a[1])/(b[1]-a[1])*(b[0]-a[0]))}
       xs.sort((a,b)=>a-b);
-      const H0=p.h||0,put=k=>{c[k]=p.cls;if(bh)bh[k]=p.cls===6?Math.max(H0,bh[k]):0};
+      const H0=p.h||0,put=k=>{c[k]=p.cls;if(bh)bh[k]=isBld(p.cls)?Math.max(H0,bh[k]):0};
       for(let k=0;k+1<xs.length;k+=2)for(let i=Math.max(0,Math.ceil(xs[k]));i<=Math.min(n-1,Math.floor(xs[k+1]));i++)put(j*n+i);
-      if(p.cls===6&&xs.length>=2){const i=Math.round((xs[0]+xs[xs.length-1])/2);if(i>=0&&i<n)put(j*n+i)}
+      if(isBld(p.cls)&&xs.length>=2){const i=Math.round((xs[0]+xs[xs.length-1])/2);if(i>=0&&i<n)put(j*n+i)}
     }
-    if(p.cls===6&&p.segs[0]&&p.segs[0][0]){const q2=p.segs[0][0],i=Math.round(q2[0]),j=Math.round(q2[1]);if(i>=0&&j>=0&&i<n&&j<n){c[j*n+i]=6;if(bh)bh[j*n+i]=Math.max(p.h||0,bh[j*n+i])}}
+    if(isBld(p.cls)&&p.segs[0]&&p.segs[0][0]){const q2=p.segs[0][0],i=Math.round(q2[0]),j=Math.round(q2[1]);if(i>=0&&j>=0&&i<n&&j<n){c[j*n+i]=p.cls;if(bh)bh[j*n+i]=Math.max(p.h||0,bh[j*n+i])}}
   }
 }
 // shallow-water score 0–255: from aerial photo brightness when available, else from depth
@@ -478,7 +482,8 @@ async function fetchOSM(lat,lon,wkm,n,c,bh){
     if(el.type==='way'&&el.geometry){const g=el.geometry;if(g.length<4||g[0].lat!==g[g.length-1].lat||g[0].lon!==g[g.length-1].lon)continue;rings.push(g)}
     else if(el.members)for(const m of el.members)if(m.geometry&&m.type==='way')rings.push(m.geometry);
     const hh=rule[2]===6&&tg.building?(parseFloat(tg.height)>0?parseFloat(tg.height):parseFloat(tg['building:levels'])>0?3*parseFloat(tg['building:levels'])+1:BDEF):0;
-    if(rings.length)list.push({cls:rule[2],pr:rule[3],h:hh,segs:rings.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))});
+    const rem=rule[2]===6&&tg.building&&!!(tg.historic||tg.heritage||/^(church|cathedral|chapel|castle|temple|mosque|synagogue|monastery|shrine)$/.test(tg.building));
+    if(rings.length)list.push({cls:rem?10:rule[2],pr:rem?10:rule[3],h:hh,segs:rings.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))});
   }
   rasterize(list,n,c,bh);
   return {k:list.length,roads};
@@ -557,7 +562,7 @@ function buildGrid(){
         if(i0>i1||j0>j1)continue;
         for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const px=i+.5,py=j+.5;let t=L2>0?((px-x0)*dx+(py-y0)*dy)/L2:0;t=Math.max(0,Math.min(1,t));
           const ex=px-(x0+t*dx),ey=py-(y0+t*dy);if(ex*ex+ey*ey<=hw*hw)paint[j*N+i]=1}}}
-    for(let k2=0;k2<N*N;k2++){if(!paint[k2])continue;const c0=cl[k2];if(c0===255||c0===5||c0===7||c0===6)continue;cl[k2]=9;nroad++}}
+    for(let k2=0;k2<N*N;k2++){if(!paint[k2])continue;const c0=cl[k2];if(c0===255||c0===5||c0===7||isBld(c0))continue;cl[k2]=9;nroad++}}
   for(let v=0;v<V*V;v++)H[v]=st.base+(E[v]-mn)*k;
   // sea / land per vertex: a vertex is sea when every cell around it is sea
   const isSea=c=>c===5||c===7,seaV=new Uint8Array(V*V),landV=new Uint8Array(V*V);
@@ -587,7 +592,7 @@ function buildGrid(){
       const fr=((-Dm[v])%dcI+dcI)%dcI,dist=Math.min(fr,dcI-fr)/g;if(dist<half2)H[v]-=gd}}
   // buildings: real height (m) × vertical scale × chosen factor, at least two layers; none with the surface model (already in it)
   const bc=new Float32Array(N*N),bv=new Float32Array(V*V);let nbc=0;
-  if(st.bld>0&&!T.mns)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(cl[q]!==6)continue;
+  if(st.bld>0&&!T.mns)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(!isBld(cl[q]))continue;
     let hm=bAt((i+.5)/N*2-1,1-(j+.5)/N*2);if(!(hm>0))hm=T.bh?BDEF:0;if(!hm)continue;
     const mm=Math.max(2*st.lh,hm*k*st.bld);bc[q]=mm;nbc++;
     for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])bv[v]=Math.max(bv[v],mm)}
@@ -630,7 +635,7 @@ function cellFil(cl,N,step){
     let best=st.filS,bn=0;for(const [g,n] of cnt)if(n>bn){bn=n;best=g}
     for(const k of c.cells)cf[k]=best;merged++}
   // last check: no land cell may stay in a water-only colour (water never climbs onto the land)
-  let dry=0;{const landF=new Set([0,1,2,3,4,6,8].map(c=>st.cat[c])),wOnly=f=>(f===st.cat[5]||f===st.cat[7])&&!landF.has(f);
+  let dry=0;{const landF=new Set([0,1,2,3,4,6,8,9,10].map(c=>st.cat[c])),wOnly=f=>(f===st.cat[5]||f===st.cat[7])&&!landF.has(f);
     let todo=[];for(let k=0;k<N*N;k++)if(cl[k]!==255&&cl[k]!==5&&cl[k]!==7&&wOnly(cf[k]))todo.push(k);dry=todo.length;
     for(let pass=0;pass<400&&todo.length;pass++){const nx=[],upd=[];
       for(const k of todo){const i=k%N,j=(k-i)/N,cnt=new Map();let best=-1,bn=0;
@@ -737,7 +742,7 @@ function strataPlan(cfA){const {H,cl,E,N,V}=G,cf=cfA||G.cf,lh=st.lh,NN=N*N,cid=n
       for(const [d,cnt] of nbr[n]){const D=comps[d];if(D.z<c.z-1e-6&&D.under!==-2&&cnt>bn){bn=cnt;best=d}}
       if(best<0){if(c.sea)c.z=fl}else c.under=best}
     // the filament at height z in cell k (-1 above the surface or outside), from the top colour down the chain
-    const sTop=k=>{const i=k%N,j=(k-i)/N,vs=[j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1];let m=-1e9;for(const v of vs)m=Math.max(m,sea(k)?Math.min(H[v],Hs):H[v]+(G.bv[v]&&cf[k]===st.cat[6]?G.bv[v]:0));return m};
+    const sTop=k=>{const i=k%N,j=(k-i)/N,vs=[j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1];let m=-1e9;for(const v of vs)m=Math.max(m,sea(k)?Math.min(H[v],Hs):H[v]+(G.bv[v]&&(cf[k]===st.cat[6]||cf[k]===st.cat[10])?G.bv[v]:0));return m};
     const colAt=(k,z)=>{const c=cid[k];if(c<0)return -1;let C=comps[c];if(z>=C.z)return z<=sTop(k)?C.f:-1;
       for(let g=0;g<60;g++){if(C.under<0)return st.filS;C=comps[C.under];if(z>=C.z)return C.f}return C.f};
     // bottom of the colour band that holds height z in cell k (null above the surface)
@@ -759,7 +764,7 @@ function parts(){
   const kit=st.mode==='kit',cf0=G.cf,cut=kit&&G.clip||(()=>true),cf=kit&&G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0;
   const fl=Math.min(st.floor,st.base-0.6),g2=kit?st.tol/2:0,out=[],{N,V,E}=G;
   const pl=f=>kit?plOf(f):1,P0=pl(st.filS),plC=k=>cf[k]<0?-1:pl(cf[k]),nm=f=>st.fname[f]||('Filament '+(f+1));
-  const tp=f=>v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0);
+  const bF=f=>f===st.cat[6]||f===st.cat[10],tp=f=>v=>H[v]+(bv[v]&&bF(f)?bv[v]:0);
   // the sea never rises above sea level (a water cell touching the land would slope up to it); lakes keep their height
   const Hs=st.base+(0-G.mn)*G.k,sea=k=>{if(cl[k]===7)return true;if(cl[k]!==5)return false;const i=k%N,j=(k-i)/N;return Math.min(E[j*V+i],E[j*V+i+1],E[(j+1)*V+i],E[(j+1)*V+i+1])<=0.5};
   function strata(){const NN=N*N,{comps,colAt,bandLo}=strataPlan(cf);
@@ -777,7 +782,7 @@ function parts(){
     for(const g of groups.values()){for(const k of g.cells)m[k]=1;
       // a flat sea (every corner at sea level or above) gets a flat top: far fewer triangles
       let flatSea=g.topF==='sea';if(flatSea)for(const k of g.cells){const i=k%N,j=(k-i)/N;if(Math.min(H[j*V+i],H[j*V+i+1],H[(j+1)*V+i],H[(j+1)*V+i+1])<Hs-1e-6){flatSea=false;break}}
-      const top=g.zhi!==null?()=>g.zhi:flatSea?()=>Hs:g.topF==='sea'?v=>Math.min(H[v],Hs):v=>H[v]+(bv[v]&&g.f===st.cat[6]?bv[v]:0);
+      const top=g.zhi!==null?()=>g.zhi:flatSea?()=>Hs:g.topF==='sea'?v=>Math.min(H[v],Hs):v=>H[v]+(bv[v]&&bF(g.f)?bv[v]:0);
       // pièces à coller: a gap with every neighbour that is another plate at this height (none with air or the frame)
       const zt=g.zlo+0.01,P=pl(g.f),o={flatBottom:true,flatTop:g.zhi!==null||flatSea,box:g.box};
       // the neighbour moves back by half the gap, except the colour this piece is laid on (its pocket wall): then the piece takes the whole gap
@@ -799,17 +804,17 @@ function defaults(){
 }
 // colour groups: [categories, colour, name, importance]
 const GRP=[[[0],'#f2f2ef','Blanc neige',3],[[1],'#8b8e90','Gris roche',1],[[2],'#a07850','Brun terre',.5],[[3,4],'#3f8a3a','Vert végétation',1.5],
-  [[5],'#1d4f9c','Bleu mer',4],[[6],'#1f1f1f','Noir bâtiments',4],[[7],'#7fd0e6','Bleu clair lagon',4],[[8],'#7a5230','Marron altitude',3],[[9],'#f2c230','Jaune routes',6]];
+  [[5],'#1d4f9c','Bleu mer',4],[[6],'#1f1f1f','Noir bâtiments',4],[[7],'#7fd0e6','Bleu clair lagon',4],[[8],'#7a5230','Marron altitude',3],[[9],'#f2c230','Jaune routes',6],[[10],'#b4432f','Rouge monuments',8]];
 // colour styles: one colour per group of GRP
-const PAL={lagon:null,ile:['#f4f4f1','#7c7f83','#a8946f','#79c14f','#bcdfea','#3b3b3b','#e3f2f6','#f4f4f1','#e9c46a']};
+const PAL={lagon:null,ile:['#f4f4f1','#7c7f83','#a8946f','#79c14f','#bcdfea','#3b3b3b','#e3f2f6','#f4f4f1','#e9c46a','#c0583f']};
 const grpCol=g=>(PAL[st.pal]||[])[g]||GRP[g][1];
-const FALL=[[1,8],[8,2,0],[8,3],[2],[3],[7,1],[1,8,2],[5],[2,1,3],[6,2,1]];
+const FALL=[[1,8],[8,2,0],[8,3],[2],[3],[7,1],[1,8,2],[5],[2,1,3],[6,2,1],[6,1,2]];
 const grpOf=c=>GRP.findIndex(g=>g[0].includes(c));
 function shares(){const cnt=new Array(CATS.length).fill(0);let t=0;for(const c of G.cl)if(c!==255){cnt[c]++;t++}return cnt.map(v=>v/Math.max(1,t))}
 function autoAssign(){
   const sh=shares(),gs=GRP.map(g=>g[0].reduce((a,c)=>a+sh[c],0));
   const nT=st.socleOwn?Math.max(1,st.nfil-1):st.nfil; // a separate socle bobine is the last filament
-  const present=GRP.map((_,i)=>i).filter(i=>gs[i]>.002),chosen=present.slice().sort((a,b)=>gs[b]*GRP[b][3]-gs[a]*GRP[a][3]).slice(0,nT).sort((a,b)=>a-b);
+  const present=GRP.map((_,i)=>i).filter(i=>gs[i]>.002||(i===10&&gs[i]>0)),chosen=present.slice().sort((a,b)=>gs[b]*GRP[b][3]-gs[a]*GRP[a][3]).slice(0,nT).sort((a,b)=>a-b);
   if(!chosen.length)return;
   chosen.forEach((g,f)=>{st.fil[f]=grpCol(g);st.fname[f]=st.pal==='ile'&&g===7?'Blanc sommets':GRP[g][2]});
   const big=chosen.reduce((a,b)=>gs[b]>gs[a]?b:a),slotOfCat=c=>{const g=grpOf(c),own=chosen.indexOf(g);if(own>=0)return own;
@@ -826,7 +831,7 @@ function autoBands(){
   if(!T.c){st.bands=[{a:null,f:0}];return}
   const n=T.n,bins={},bw=50,slot=i=>st.cat?st.cat[i]:(CATS[i].p.find(p=>p<st.nfil)??0);
   for(let k=0;k<n*n;k++){if(T.g[k]<0.3)continue;const b=Math.floor(T.g[k]/bw);(bins[b]||(bins[b]=[0,0,0,0]));const c=T.c[k];
-    bins[b][c===0?2:c===1?1:(c===5||c===6)?3:0]++}
+    bins[b][c===0?2:c===1?1:(c===5||isBld(c))?3:0]++}
   const keys=Object.keys(bins).map(Number).sort((a,b)=>a-b);
   const thr=idx=>{for(let i=0;i<keys.length;i++){let ok=true;for(let j=i;j<Math.min(keys.length,i+3);j++){const b=bins[keys[j]],t=b[0]+b[1]+b[2]+.01;
       const v=idx===1?(b[1]+b[2])/t:b[2]/t;if(v<.5)ok=false}if(ok)return keys[i]*bw}return null};
@@ -863,7 +868,7 @@ function shade(m){m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,uni);
   '#include <map_fragment>\nif(uMode>0.5){vec3 bc=uBc[0];for(int i=1;i<8;i++){if(i<uNb&&vZ>=uBz[i])bc=uBc[i];}diffuseColor.rgb=bc;}')};return m}
 const topMat=shade(new THREE.MeshStandardMaterial({roughness:.8,metalness:0}));
 const sideMat=shade(new THREE.MeshStandardMaterial({roughness:.85,vertexColors:true,side:THREE.DoubleSide}));
-const bldMat=shade(new THREE.MeshStandardMaterial({roughness:.7,flatShading:true}));let bmesh=null;
+const bldMat=shade(new THREE.MeshStandardMaterial({roughness:.7,flatShading:true})),remMat=shade(new THREE.MeshStandardMaterial({roughness:.7,flatShading:true}));let bmesh=null;
 const plqMat=new THREE.MeshStandardMaterial({roughness:.7});
 let top,side,plq,tex;
 function redraw(){
@@ -891,9 +896,10 @@ function redraw(){
   const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(sp),3));sg.setAttribute('color',new THREE.BufferAttribute(new Float32Array(sp.length),3));
   sg.setIndex(si);sg.computeVertexNormals();sg.userData.cells=Int32Array.from(sc);
   if(bmesh){grp.remove(bmesh);bmesh.geometry.dispose();bmesh=null}
-  if(G.nbc){const bm=solid(k=>G.bc[k]>0,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false});
-    const bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
-    bmesh=new THREE.Mesh(bg,bldMat);bmesh.castShadow=bmesh.receiveShadow=true;grp.add(bmesh)}
+  if(G.nbc){const b1=solid(k=>G.bc[k]>0&&G.cl[k]!==10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b2=solid(k=>G.bc[k]>0&&G.cl[k]===10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false});
+    const bm=joinMesh([b1,b2]),bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
+    bg.addGroup(0,b1.I.length,0);bg.addGroup(b1.I.length,b2.I.length,1);
+    bmesh=new THREE.Mesh(bg,[bldMat,remMat]);bmesh.castShadow=bmesh.receiveShadow=true;grp.add(bmesh)}
   if(top){grp.remove(top,side);top.geometry.dispose();side.geometry.dispose()}
   top=new THREE.Mesh(g,topMat);side=new THREE.Mesh(sg,sideMat);
   for(const o of [top,side]){o.castShadow=o.receiveShadow=true;grp.add(o)}
@@ -910,7 +916,7 @@ let layCut=0;const clipP=new THREE.Plane();R3.localClippingEnabled=true;
 function layText(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh));$('layV').textContent=layCut>=nL?`toutes (${nL})`:`jusqu’à la couche ${layCut} sur ${nL} · Z ${nf(layCut*st.lh,2)} mm`}
 function applyClip(){const nL=Math.max(1,Math.ceil(G.hmax/st.lh)),on=layCut<nL;grp.updateMatrixWorld(true);
   const p=grp.localToWorld(new THREE.Vector3(0,0,layCut*st.lh)),n=new THREE.Vector3(0,0,-1).transformDirection(grp.matrixWorld);clipP.setFromNormalAndCoplanarPoint(n,p);
-  const ms=[topMat,sideMat,bldMat,...(pview?pview.children.filter(m=>!m.userData.cap).map(m=>m.material):[])];for(const m of ms){m.clippingPlanes=on?[clipP]:null;m.needsUpdate=true}
+  const ms=[topMat,sideMat,bldMat,remMat,...(pview?pview.children.filter(m=>!m.userData.cap).map(m=>m.material):[])];for(const m of ms){m.clippingPlanes=on?[clipP]:null;m.needsUpdate=true}
   if(pview)for(const m of pview.children)if(m.userData.cap){m.position.z=layCut*st.lh;m.visible=on&&!hid.has(m.userData.f)}
   if(plq)plq.visible=!on}
 $('vis').oninput=e=>{if(e.target.id!=='layR')return;const was=layCut<Math.ceil(G.hmax/st.lh);layCut=+e.target.value;layText();
@@ -942,7 +948,7 @@ function paint(){ // colours only
   if(side){const ca=side.geometry.getAttribute('color'),cells=side.geometry.userData.cells,c=new THREE.Color(),cache={};
     const colOf=f=>cache[f]||(cache[f]=new THREE.Color(st.fil[f]));
     for(let n=0;n<cells.length;n++){const k=cells[n];if(mono)c.setRGB(1,1,1);else c.copy(colOf(k<=-2?-2-k:k<0?st.filS:G.cf[k]<0?st.filS:G.cf[k]));ca.setXYZ(n,c.r,c.g,c.b)}
-    ca.needsUpdate=true}bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);
+    ca.needsUpdate=true}bldMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[6]]);remMat.color.set(st.fil[mono?bandsSorted()[0].f:st.cat[10]]);
   plaque();light();stats();legend();visUI();socleNote();roadNote();updView();
 }
 function plaque(){if(!T.g)return;
@@ -1207,7 +1213,7 @@ async function loadHere(){
   const c=coverRules(g,n,w),bh=new Float32Array(n*n);let roads=null;
   try{
     if(ign){const r=await fetchBDTOPO(la,lo,w,n,c,t=>bz.textContent=`Chargement de la BD TOPO de l’IGN : ${t}…`,bh);roads=r.roads;
-      msg.push(`occupation du sol BD TOPO (${nf(r.zones)} zones${r.nb?', dont '+nf(r.nb)+' bâtiments':''})`);if(r.many)msg.push('trop de bâtiments pour cette taille de cadre : zones habitées colorées entières')}
+      msg.push(`occupation du sol BD TOPO (${nf(r.zones)} zones${r.nb?', dont '+nf(r.nb)+' bâtiments':''}${r.nrem?', dont '+nf(r.nrem)+' remarquables (châteaux, églises, monuments…)':''})`);if(r.many)msg.push('trop de bâtiments pour cette taille de cadre : zones habitées colorées entières')}
     else{bz.textContent='Chargement de l’occupation du sol (OpenStreetMap)…';const r=await fetchOSM(la,lo,w,n,c,bh);roads=r.roads;msg.push(`occupation du sol OpenStreetMap (${nf(r.k)} zones)`)}
     if(roads)msg.push(`${nf(roads.length)} tronçons de route`)
     msg.push('roche estimée d’après la pente')}
