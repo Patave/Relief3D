@@ -216,7 +216,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <input type="range" id="skin" min="0.4" max="3" step="0.2" value="1.2"></div>
         <label for="floor">Épaisseur du fond <span class="val" id="floorV"></span></label>
         <input type="range" id="floor" min="0.8" max="6" step="0.2" value="2">
-        <label for="lake">Épaisseur de l’eau des lacs <span class="val" id="lakeV"></span></label>
+        <label for="lake">Épaisseur des couleurs posées (lacs ; sommets et bâtiments en pièces à coller) <span class="val" id="lakeV"></span></label>
         <input type="range" id="lake" min="0.4" max="6" step="0.2" value="2">
         <div id="kitBox">
           <label for="tol">Jeu entre deux pièces <span class="val" id="tolV"></span></label>
@@ -614,24 +614,28 @@ function cellFil(cl,N,step){
 }
 // growable typed arrays
 function FBuf(){let a=new Float32Array(1<<16),n=0;return {push3(x,y,z){if(n+3>a.length){const b=new Float32Array(a.length*2);b.set(a);a=b}a[n++]=x;a[n++]=y;a[n++]=z},get n(){return n},out(){return a.slice(0,n)}}}
-function IBuf(){let a=new Uint32Array(1<<16),n=0;return {push(...v){if(n+v.length>a.length){const b=new Uint32Array(a.length*2);b.set(a);a=b}for(const x of v)a[n++]=x},get n(){return n},trunc(m){n=m},out(){return a.slice(0,n)}}}
+function IBuf(){let a=new Uint32Array(1<<16),n=0;return {push(...v){if(n+v.length>a.length){const b=new Uint32Array(a.length*2);b.set(a);a=b}for(const x of v)a[n++]=x},get n(){return n},at(k){return a[k]},trunc(m){n=m},out(){return a.slice(0,n)}}}
 // watertight solid made of grid cells: mask(cell) → in; top/bottom z per vertex.
 // opt.flatBottom: the bottom (z=0) is triangulated from its outline only, far fewer triangles.
+let solidMaps=null;
 function solid(mask,top,bot,opt={}){
-  const {N,V,half,step}=G,P=FBuf(),I=IBuf(),maps=[0,1,2,3].map(()=>new Int32Array(V*V).fill(-1));
+  const {N,V,half,step}=G,P=FBuf(),I=IBuf();
+  if(!solidMaps||solidMaps.V!==V){solidMaps=[0,1,2,3].map(()=>new Int32Array(V*V).fill(-1));solidMaps.V=V;solidMaps.used=[]}
+  const maps=solidMaps,used=maps.used;for(let n=0;n<used.length;n+=2)maps[used[n]][used[n+1]]=-1;used.length=0;
   const inn=(i,j)=>i>=0&&j>=0&&i<N&&j<N&&mask(j*N+i);
   const pinch=v=>{const i=v%V,j=Math.floor(v/V),nw=inn(i-1,j-1),ne=inn(i,j-1),sw=inn(i-1,j),se=inn(i,j);return (nw&&se&&!ne&&!sw)||(ne&&sw&&!nw&&!se)};
   // a vertex where two cells touch only by a corner is split in two, so every edge stays manifold
   const tol=opt.shrink||0,cut=G.clip,ty=(i,j)=>{if(i<0||j<0||i>=N||j>=N||G.cl[j*N+i]===255||(cut&&!cut(j*N+i)))return -1;const q=j*N+i;return (opt.grp?opt.grp(q):mask(q))?1:opt.keep&&opt.keep(q)?-1:0},bd=(p,q)=>p+q===1;
   const vx=(v,ci,cj,b)=>{const pv=pinch(v),side=(ci===v%V&&pv)?2:0,m=maps[side+b];
-    if(m[v]<0){m[v]=P.n/3;const vi=v%V,vj=(v-vi)/V;let dx=0,dy=0;
+    if(m[v]<0){m[v]=P.n/3;used.push(side+b,v);const vi=v%V,vj=(v-vi)/V;let dx=0,dy=0;
       if(tol){let sx=0,sy=0;
         if(pv){if(!(opt.grp&&ty(vi-1,vj-1)===1&&ty(vi,vj-1)===1&&ty(vi-1,vj)===1&&ty(vi,vj)===1)){sx=ci+.5-vi;sy=-(cj+.5-vj)}}
         else{ // move only across edges shared with another colour, never across the frame edge
           const nw=ty(vi-1,vj-1),ne=ty(vi,vj-1),sw=ty(vi-1,vj),se=ty(vi,vj);
           if(bd(nw,ne))sx+=ne===1?1:-1;if(bd(sw,se))sx+=se===1?1:-1;
           if(bd(nw,sw))sy+=nw===1?1:-1;if(bd(ne,se))sy+=ne===1?1:-1}
-        dx=Math.sign(sx)*tol;dy=Math.sign(sy)*tol}
+        let tl=tol;if(opt.full)for(const [a2,b2] of [[vi-1,vj-1],[vi,vj-1],[vi-1,vj],[vi,vj]])if(ty(a2,b2)===0&&opt.full(b2*N+a2)){tl=2*tol;break}
+        dx=Math.sign(sx)*tl;dy=Math.sign(sy)*tl}
       P.push3(-half+vi*step+dx,half-vj*step+dy,b?bot(v):top(v))}return m[v]};
   const flat=opt.flatBottom&&window.earcut,edges=new Map();
   const ftop=opt.flatTop&&window.earcut,tedges=new Map(),bx=opt.box||[0,N-1,0,N-1];
@@ -663,20 +667,29 @@ function solid(mask,top,bot,opt={}){
     const tri=(ring,hs)=>{const ids=[...ring],xy=[],hi=[];for(const v of ring)xy.push(Pa[3*v],Pa[3*v+1]);
       for(const h of hs){hi.push(ids.length);for(const v of h){ids.push(v);xy.push(Pa[3*v],Pa[3*v+1])}}
       const tr=earcut(xy,hi);if(tr.length/3!==ids.length+2*hs.length-2)fail=true;
-      for(let k=0;k<tr.length;k+=3){let A=ids[tr[k]],B=ids[tr[k+1]],C=ids[tr[k+2]];
-        const cz=(Pa[3*B]-Pa[3*A])*(Pa[3*C+1]-Pa[3*A+1])-(Pa[3*B+1]-Pa[3*A+1])*(Pa[3*C]-Pa[3*A]);
-        if(up?cz<0:cz>0)[B,C]=[C,B];I.push(A,B,C)}};
+      // one orientation for the whole outline (per triangle, a sliver turned over by the gap would break the mesh)
+      let sz=0;for(let k=0;k<tr.length;k+=3){const A=ids[tr[k]],B=ids[tr[k+1]],C=ids[tr[k+2]];sz+=(Pa[3*B]-Pa[3*A])*(Pa[3*C+1]-Pa[3*A+1])-(Pa[3*B+1]-Pa[3*A+1])*(Pa[3*C]-Pa[3*A])}
+      const flip=up?sz<0:sz>0;
+      for(let k=0;k<tr.length;k+=3){const A=ids[tr[k]],B=ids[tr[k+1]],C=ids[tr[k+2]];if(flip)I.push(A,C,B);else I.push(A,B,C)}};
     for(const o of outs)tri(o.L,o.h)}
+    // the cap must close the walls exactly: every wall edge met once the other way, every inner edge paired (else one square per cell)
+    if(!fail){const K=(a,b)=>a*4294967296+b,ce=new Map(),we=new Set();
+      for(const [p,q] of edges)we.add(up?K(q,p):K(p,q));
+      for(let n=i0;n<I.n;n+=3){const a=I.at(n),b=I.at(n+1),c=I.at(n+2);for(const k of [K(a,b),K(b,c),K(c,a)])ce.set(k,(ce.get(k)||0)+1)}
+      for(const [k,c] of ce){const a=Math.floor(k/4294967296),b=k-a*4294967296,r=K(b,a);if(c!==1||!(ce.has(r)||we.has(r))){fail=true;break}}
+      if(!fail)for(const k of we){const a=Math.floor(k/4294967296),b=k-a*4294967296;if(!ce.has(K(b,a))){fail=true;break}}}
     if(fail){I.trunc(i0);gridCap();Pa=P.out()}}; // earcut gave up on an outline: one square per cell
   if(flat)cap(edges,false,()=>{for(let j=bx[2];j<=bx[3];j++)for(let i=bx[0];i<=bx[1];i++){if(!mask(j*N+i))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,u=v=>vx(v,i,j,1);I.push(u(c),u(b),u(d),u(c),u(a),u(b))}});
   if(ftop)cap(tedges,true,()=>{for(let j=bx[2];j<=bx[3];j++)for(let i=bx[0];i<=bx[1];i++){if(!mask(j*N+i))continue;const a=j*V+i,b=a+1,c=a+V,d=c+1,t=v=>vx(v,i,j,0);I.push(t(c),t(d),t(b),t(c),t(b),t(a))}});
+  for(let n=0;n<used.length;n+=2)maps[used[n]][used[n+1]]=-1;
   return {P:Pa,I:I.out()};
 }
 // AMS: colours stacked by height. Each area of one colour starts just under its lowest point and rests on the lower
 // colour next to it (the sea goes down to the floor; a lake is a layer of « lake » thickness). Brown summits start at
 // their altitude on top of the green, the green starts at sea level on top of the blue: few colours per layer.
-function strataPlan(){const {H,cl,E,N,V}=G,cf=G.cf,lh=st.lh,NN=N*N,cid=new Int32Array(NN).fill(-1),comps=[],q=new Int32Array(NN);
-    const fl=Math.min(st.floor,st.base-0.6),lt=Math.max(0.4,st.lake),wF=new Set([st.cat[5],st.cat[7]]);
+function strataPlan(cfA){const {H,cl,E,N,V}=G,cf=cfA||G.cf,lh=st.lh,NN=N*N,cid=new Int32Array(NN).fill(-1),comps=[],q=new Int32Array(NN);
+    // AMS: a colour starts one layer under its lowest point. Pièces à coller: « lake » mm under it, so every piece sits in a pocket
+    const fl=Math.min(st.floor,st.base-0.6),lt=Math.max(0.4,st.lake),T=st.mode==='kit'?Math.max(lh,lt):lh,wF=new Set([st.cat[5],st.cat[7]]);
     const Hs=st.base+(0-G.mn)*G.k,sea=k=>{if(cl[k]===7)return true;if(cl[k]!==5)return false;const i=k%N,j=(k-i)/N;return Math.min(E[j*V+i],E[j*V+i+1],E[(j+1)*V+i],E[(j+1)*V+i+1])<=0.5};
     const gnd=(k,v)=>sea(k)?Math.min(H[v],Hs):H[v];
     for(let s0=0;s0<NN;s0++){if(cf[s0]<0||cid[s0]>=0)continue;const f=cf[s0],sf=sea(s0),id=comps.length;let h=0,t=0;q[t++]=s0;cid[s0]=id;
@@ -684,73 +697,63 @@ function strataPlan(){const {H,cl,E,N,V}=G,cf=G.cf,lh=st.lh,NN=N*N,cid=new Int32
       let mn=1e9,i0=N,i1=0,j0=N,j1=0;const cells=Array.from(q.subarray(0,t));
       for(const k of cells){const i=k%N,j=(k-i)/N;if(i<i0)i0=i;if(i>i1)i1=i;if(j<j0)j0=j;if(j>j1)j1=j;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])mn=Math.min(mn,gnd(k,v))}
       const lake=!sf&&wF.has(f)&&(cl[s0]===5||cl[s0]===7);
-      comps.push({f,sea:sf,cells,box:[i0,i1,j0,j1],z:sf?fl:Math.max(fl,lake?Math.floor((mn-lt)/lh)*lh:Math.floor((mn-lh)/lh)*lh),under:-1})}
+      comps.push({f,sea:sf,cells,box:[i0,i1,j0,j1],z:sf?fl:Math.max(fl,Math.floor((mn-(lake?lt:T))/lh)*lh),under:-1})}
     // border length between neighbouring areas
     const nbr=comps.map(()=>new Map());
     for(let k=0;k<NN;k++){const c=cid[k];if(c<0)continue;const i=k%N;for(const k2 of [i<N-1?k+1:-1,k+N<NN?k+N:-1]){if(k2<0)continue;const d=cid[k2];if(d<0||d===c)continue;nbr[c].set(d,(nbr[c].get(d)||0)+1);nbr[d].set(c,(nbr[d].get(c)||0)+1)}}
     const order=comps.map((_,n)=>n).sort((a,b)=>comps[a].z-comps[b].z);
     for(const n of order){const c=comps[n];if(c.z<=fl+1e-6){c.z=fl;continue}let best=-1,bn=0;
       for(const [d,cnt] of nbr[n]){const D=comps[d];if(D.z<c.z-1e-6&&D.under!==-2&&cnt>bn){bn=cnt;best=d}}
-      if(best<0)c.z=fl;else c.under=best}
-    return {cid,comps,fl}}
+      if(best<0){if(c.sea)c.z=fl}else c.under=best}
+    // the filament at height z in cell k (-1 above the surface or outside), from the top colour down the chain
+    const sTop=k=>{const i=k%N,j=(k-i)/N,vs=[j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1];let m=-1e9;for(const v of vs)m=Math.max(m,sea(k)?Math.min(H[v],Hs):H[v]+(G.bv[v]&&cf[k]===st.cat[6]?G.bv[v]:0));return m};
+    const colAt=(k,z)=>{const c=cid[k];if(c<0)return -1;let C=comps[c];if(z>=C.z)return z<=sTop(k)?C.f:-1;
+      for(let g=0;g<60;g++){if(C.under<0)return st.filS;C=comps[C.under];if(z>=C.z)return C.f}return C.f};
+    // bottom of the colour band that holds height z in cell k (null above the surface)
+    const bandLo=(k,z)=>{const c=cid[k];if(c<0)return null;let C=comps[c];if(z>=C.z)return z<=sTop(k)?C.z:null;
+      for(let g=0;g<60;g++){if(C.under<0)return z>=fl?fl:0;C=comps[C.under];if(z>=C.z)return C.z}return C.z};
+    return {cid,comps,fl,colAt,bandLo}}
 // the colours of one cell's column, from the floor up: [[filament, bottom, top], …], the last one up to the surface
 function strataStack(plan,k){const c=plan.cid[k];if(c<0)return [];const out=[];let C=plan.comps[c],hi=null;
-  for(let g=0;C&&g<60;g++){out.push([C.f,C.z,hi]);hi=C.z;C=C.under>=0?plan.comps[C.under]:null}return out.reverse()}
+  for(let g=0;C&&g<60;g++){out.push([C.f,C.z,hi]);hi=C.z;C=C.under>=0?plan.comps[C.under]:null}
+  if(hi>plan.fl+1e-6)out.push([st.filS,plan.fl,hi]);return out.reverse()}
 function parts(){
   const {H,cl}=G,inside=k=>cl[k]!==255;
   const {bc,bv}=G,isB=k=>bc[k]>0,top=v=>H[v]+bv[v];
   if(st.mode==='mono'){const f0=bandsSorted()[0].f,out=[{name:'Relief',f:f0,m:solid(inside,v=>H[v],()=>0,{flatBottom:true})}];
     if(G.nbc)out.push({name:'Bâtiments',f:f0,m:solid(isB,top,v=>H[v]-0.4)});return out}
-  // AMS and « pièces à coller » are built the same way: a floor in the fond colour, then every colour is a column
-  // from the floor up to the surface. AMS: no gap, one object, everything printed at once.
-  // Pièces à coller: a gap between plates (each side moves back by half of it), one 3MF per plate.
+  // AMS and « pièces à coller » are built the same way: a floor in the fond colour, then the colours stacked by height
+  // (strataPlan). AMS: no gap, one object, everything printed at once.
+  // Pièces à coller: a gap between plates, one 3MF per plate; a laid piece sits in a pocket of the colour under it.
   const kit=st.mode==='kit',cf0=G.cf,cut=kit&&G.clip||(()=>true),cf=kit&&G.clip?cf0.map((v,k)=>cut(k)?v:-1):cf0;
   const fl=Math.min(st.floor,st.base-0.6),g2=kit?st.tol/2:0,out=[],{N,V,E}=G;
   const pl=f=>kit?plOf(f):1,P0=pl(st.filS),plC=k=>cf[k]<0?-1:pl(cf[k]),nm=f=>st.fname[f]||('Filament '+(f+1));
   const tp=f=>v=>H[v]+(bv[v]&&f===st.cat[6]?bv[v]:0);
   // the sea never rises above sea level (a water cell touching the land would slope up to it); lakes keep their height
   const Hs=st.base+(0-G.mn)*G.k,sea=k=>{if(cl[k]===7)return true;if(cl[k]!==5)return false;const i=k%N,j=(k-i)/N;return Math.min(E[j*V+i],E[j*V+i+1],E[(j+1)*V+i],E[(j+1)*V+i+1])<=0.5};
-  // lakes (water above sea level): a layer of « lake » thickness laid on the colour that surrounds the lake, like a glued piece
-  const wF=new Set([st.cat[5],st.cat[7]]),lk=new Int16Array(cf.length).fill(-1),lt=Math.max(0.4,st.lake);
-  {const isL=k=>cf[k]>=0&&wF.has(cf[k])&&(cl[k]===5||cl[k]===7)&&!sea(k),seen=new Uint8Array(cf.length),q=[];
-    for(let s0=0;s0<cf.length;s0++){if(seen[s0]||!isL(s0))continue;const comp=[];q.length=0;q.push(s0);seen[s0]=1;const cnt=new Map();
-      while(q.length){const k=q.pop();comp.push(k);const i=k%N,j=(k-i)/N;
-        for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){const ii=i+a,jj=j+b;if(ii<0||jj<0||ii>=N||jj>=N)continue;const k2=jj*N+ii;
-          if(isL(k2)){if(!seen[k2]){seen[k2]=1;q.push(k2)}}else if(cf[k2]>=0&&!wF.has(cf[k2]))cnt.set(cf[k2],(cnt.get(cf[k2])||0)+1)}}
-      let g=st.filS,bn=0;for(const [f,n] of cnt)if(n>bn){bn=n;g=f}for(const k of comp)lk[k]=g}}
-  const lakeSplit=v=>Math.max(fl+0.2,H[v]-lt);
-  // AMS: colours stacked by height. Each area of one colour starts just under its lowest point and rests on the lower
-  // colour next to it (the sea goes down to the floor; a lake is a layer of « lake » thickness). Brown summits start at
-  // their altitude on top of the green, the green starts at sea level on top of the blue: few colours per layer.
-  function strata(){const NN=N*N,{comps}=strataPlan();
+  function strata(){const NN=N*N,{comps,colAt,bandLo}=strataPlan(cf);
     // slabs: under each area, the chain of lower colours down to the floor
-    const groups=new Map(),add=(key,f,zlo,zhi,topF,k)=>{let g=groups.get(key);if(!g){g={f,zlo,zhi,topF,cells:[],box:[N,0,N,0]};groups.set(key,g)}
+    const groups=new Map(),add=(key,f,zlo,zhi,topF,k)=>{let g=groups.get(key);if(!g){g={f,zlo,zhi,topF,cells:[],box:[N,0,N,0],rep:k};groups.set(key,g)}
       g.cells.push(k);const i=k%N,j=(k-i)/N;if(i<g.box[0])g.box[0]=i;if(i>g.box[1])g.box[1]=i;if(j<g.box[2])g.box[2]=j;if(j>g.box[3])g.box[3]=j};
-    comps.forEach((c,n)=>{for(const k of c.cells){add(`t|${c.f}|${c.z}|${c.sea?1:0}`,c.f,c.z,null,c.sea?'sea':'land',k);
-      let hi=c.z,u=c.under,guard=0;while(u>=0&&guard++<50){const U=comps[u];add(`s|${U.f}|${U.z}|${hi}`,U.f,U.z,hi,null,k);hi=U.z;u=U.under}}});
+    comps.forEach((c,n)=>{for(const k of c.cells){add(`t|${c.f}|${c.z}|${c.sea?1:0}|${kit?c.under:''}`,c.f,c.z,null,c.sea?'sea':'land',k);
+      let hi=c.z,u=c.under,guard=0;while(u>=0&&guard++<50){const U=comps[u];add(`s|${U.f}|${U.z}|${hi}|${kit?U.under:''}`,U.f,U.z,hi,null,k);hi=U.z;u=U.under}
+      if(hi>fl+1e-6)add(`s|${st.filS}|${fl}|${hi}|pilier`,st.filS,fl,hi,null,k)}}); // no lower neighbour: a pillar of the socle colour
     G.strataInfo=comps.map(c=>[c.f,+c.z.toFixed(2),c.cells.length,c.sea?1:0]);
-    const out=[{name:'Socle',f:st.filS,m:solid(inside,()=>fl,()=>0,{flatBottom:true,flatTop:true}),job:'p1'}],byF={};
+    const out=[{name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true,flatTop:true}),job:'p'+P0}],byF={};
     const m=new Uint8Array(NN),mk=k=>m[k]===1;
     for(const g of groups.values()){for(const k of g.cells)m[k]=1;
       // a flat sea (every corner at sea level or above) gets a flat top: far fewer triangles
       let flatSea=g.topF==='sea';if(flatSea)for(const k of g.cells){const i=k%N,j=(k-i)/N;if(Math.min(H[j*V+i],H[j*V+i+1],H[(j+1)*V+i],H[(j+1)*V+i+1])<Hs-1e-6){flatSea=false;break}}
       const top=g.zhi!==null?()=>g.zhi:flatSea?()=>Hs:g.topF==='sea'?v=>Math.min(H[v],Hs):v=>H[v]+(bv[v]&&g.f===st.cat[6]?bv[v]:0);
-      const sm=solid(mk,top,()=>g.zlo,{flatBottom:true,flatTop:g.zhi!==null||flatSea,box:g.box});for(const k of g.cells)m[k]=0;if(sm.I.length)(byF[g.f]=byF[g.f]||[]).push(sm)}
-    for(const f in byF)out.push({name:nm(+f),f:+f,m:joinMesh(byF[f]),job:'p1'});
+      // pièces à coller: a gap with every neighbour that is another plate at this height (none with air or the frame)
+      const zt=g.zlo+0.01,P=pl(g.f),o={flatBottom:true,flatTop:g.zhi!==null||flatSea,box:g.box};
+      // the neighbour moves back by half the gap, except the colour this piece is laid on (its pocket wall): then the piece takes the whole gap
+      if(kit)Object.assign(o,{shrink:g2,grp:k=>{const f2=colAt(k,zt);return f2>=0&&pl(f2)===P},keep:k=>colAt(k,zt)<0,
+        full:k=>{const z0=bandLo(k,zt);if(z0===null)return false;const f2=colAt(g.rep,z0+0.01),f3=colAt(k,zt);return f2>=0&&f3>=0&&pl(f2)===pl(f3)}});
+      const sm=solid(mk,top,()=>g.zlo,o);for(const k of g.cells)m[k]=0;if(sm.I.length)(byF[g.f]=byF[g.f]||[]).push(sm)}
+    for(const f of Object.keys(byF).map(Number).sort((x,y)=>pl(x)-pl(y)||x-y))out.push({name:nm(f),f,m:joinMesh(byF[f]),job:'p'+pl(f)});
     return out}
-  if(!kit)return strata();
-  const area={};for(let k=0;k<cf.length;k++)if(cf[k]>=0)area[cf[k]]=(area[cf[k]]||0)+1;for(let k=0;k<cf.length;k++)if(lk[k]>=0)area[lk[k]]=area[lk[k]]||1;
-  const plates=[...new Set(Object.keys(area).map(f=>pl(+f)))].sort((x,y)=>(x===P0?-1:y===P0?1:x-y));
-  for(const P of plates){const fs=Object.keys(area).map(Number).filter(f=>pl(f)===P).sort((x,y)=>(x===st.filS?-1:y===st.filS?1:x-y)),job='p'+P,bot=()=>fl;
-    const grp=k=>plC(k)===P||(lk[k]>=0&&pl(lk[k])===P); // the colour under a lake belongs to this plate too: no gap with it
-    if(P===P0)out.push({name:'Socle',f:st.filS,m:solid(k=>inside(k)&&cut(k),()=>fl,()=>0,{flatBottom:true,flatTop:true}),job});
-    for(const f of fs){const o={flatBottom:true,shrink:g2,grp};
-      const land=solid(k=>cf[k]===f&&!sea(k)&&lk[k]<0,tp(f),bot,o),water=solid(k=>cf[k]===f&&sea(k),v=>Math.min(H[v],Hs),bot,o);
-      if(land.I.length)out.push({name:nm(f),f,m:land,job});if(water.I.length)out.push({name:nm(f)+(land.I.length?' (mer)':''),f,m:water,job});
-      const under=solid(k=>lk[k]===f,lakeSplit,bot,{flatBottom:true,shrink:g2,grp});if(under.I.length)out.push({name:nm(f)+' (sous les lacs)',f,m:under,job});
-      const lake=solid(k=>lk[k]>=0&&cf[k]===f,v=>H[v],lakeSplit,{shrink:g2,grp:k=>plC(k)===P});if(lake.I.length)out.push({name:nm(f)+' (lacs)',f,m:lake,job})}
-    if(P===P0&&G.nbc){const sb=solid(k=>isB(k)&&cf[k]===st.filS&&st.filS!==st.cat[6],top,v=>H[v]-0.3,{shrink:g2,keep:grp});if(sb.I.length)out.push({name:'Socle bâtiments',f:st.filS,m:sb,job})}}
-  return out;
+  return strata();
 }
 /* ---------- colours, bands ---------- */
 function defaults(){
@@ -843,7 +846,7 @@ function redraw(){
   if(tex)tex.dispose();tex=new THREE.DataTexture(px,N,N,THREE.RGBAFormat);tex.encoding=THREE.sRGBEncoding;tex.magFilter=tex.minFilter=THREE.NearestFilter;tex.needsUpdate=true;
   topMat.map=tex;topMat.needsUpdate=true;
   // sides as printed: the fond up to the floor, then (AMS) the colours stacked by height, or (pieces) each colour column
-  const plan=st.mode==='ams'?strataPlan():null,sp=[],sc=[],si=[],flr=Math.min(st.floor,st.base-0.6),out=(i,j)=>i<0||j<0||i>=N||j>=N||cl[j*N+i]===255,X=i=>-half+i*step,Y=j=>half-j*step;
+  const plan=st.mode!=='mono'?strataPlan():null,sp=[],sc=[],si=[],flr=Math.min(st.floor,st.base-0.6),out=(i,j)=>i<0||j<0||i>=N||j>=N||cl[j*N+i]===255,X=i=>-half+i*step,Y=j=>half-j*step;
   const quad=(a,b,z0a,z0b,z1a,z1b,cell)=>{const n=sp.length/3;sp.push(X(a[0]),Y(a[1]),z0a,X(b[0]),Y(b[1]),z0b,X(b[0]),Y(b[1]),z1b,X(a[0]),Y(a[1]),z1a);sc.push(cell,cell,cell,cell);si.push(n,n+1,n+2,n,n+2,n+3)};
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=j*N+i;if(cl[k]===255)continue;
     for(const [di,dj,a,b] of [[0,-1,[i,j],[i+1,j]],[0,1,[i+1,j+1],[i,j+1]],[-1,0,[i,j+1],[i,j]],[1,0,[i+1,j],[i+1,j+1]]]){if(!out(i+di,j+dj))continue;
