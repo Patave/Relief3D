@@ -212,7 +212,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <div id="cats"></div>
         <label for="filS">Couleur du socle (les premières couches)</label><select id="filS"></select>
         <label class="check"><input type="checkbox" id="socleOwn"> Socle dans une bobine à part (par exemple noir, moins de warping que le bleu)</label>
-        <label class="check" id="socleManL"><input type="checkbox" id="socleMan"> Bobine du socle chargée à la main sur la bobine externe (AMS plein)</label>
+        <label class="check" id="socleManL"><input type="checkbox" id="socleMan"> Bobine du socle chargée à la main sur la bobine externe « Ext » (AMS plein)</label>
         <div class="note" id="socleManN"></div>
         <div id="skinBox"><label for="skin">Épaisseur de la peau colorée <span class="val" id="skinV"></span></label>
         <input type="range" id="skin" min="0.4" max="3" step="0.2" value="1.2"></div>
@@ -1049,9 +1049,9 @@ $('nfil').onchange=()=>{st.nfil=Math.max(1,Math.min(16,Math.round(+$('nfil').val
 function opts(sel){return Array.from({length:st.nfil},(_,f)=>`<option value="${f}"${f===sel?' selected':''}>${f+1}. ${esc(st.fname[f])}</option>`).join('')}
 function socleNote(){const show=st.socleOwn&&st.mode==='ams';$('socleManL').hidden=!show;const n=$('socleManN'),on=show&&st.socleMan&&G;
   n.hidden=!on;if(!on)return;const sn=st.fname[st.filS],fl=Math.min(st.floor,st.base-0.6),L=Math.round(fl/st.lh);
-  n.innerHTML=`${st.nfil-1} couleurs dans l’AMS (filaments 1 à ${st.nfil-1}), et « ${esc(sn)} » en filament ${st.nfil}, sur la bobine externe chargée à la main. Il ne sert que pour le socle : couches 1 à ${L} (jusqu’à ${nf(fl,2)} mm), jamais au-dessus.<br>
-  1. Dans Bambu Studio, associez le filament ${st.nfil} à la bobine externe.<br>
-  2. Au passage à la couche ${L+1}, l’imprimante voudra charger une couleur de l’AMS et s’arrêtera avec une alerte : retirez la bobine externe à la main, puis reprenez l’impression.`+
+  n.innerHTML=`${st.nfil-1} couleurs dans l’AMS (filaments 1 à ${st.nfil-1}), et « ${esc(sn)} » en filament ${st.nfil}, sur la bobine externe chargée à la main (« Ext » dans Bambu Studio et Bambu Handy). Il ne sert que pour le socle : couches 1 à ${L} (jusqu’à ${nf(fl,2)} mm), jamais au-dessus.<br>
+  1. À l’envoi de l’impression, associez les filaments 1 à ${st.nfil-1} aux emplacements A1 à A4 de l’AMS, et le filament ${st.nfil} à « Ext ».<br>
+  2. Au passage à la couche ${L+1}, l’imprimante voudra charger une couleur de l’AMS et s’arrêtera avec une alerte : retirez à la main le filament de « Ext », puis reprenez l’impression.`+
   (st.nfil-1>4&&st.nfil-1<8?`<br><b style="color:var(--acc)">Un AMS a 4 emplacements : avec un seul AMS, mettez le nombre de filaments à 5 (4 couleurs + le socle).</b>`:'')}
 function uiColors(){
   defaults();
