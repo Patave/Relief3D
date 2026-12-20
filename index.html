@@ -465,22 +465,28 @@ const OSMRULE=[
 // 3D shapes of buildings from OpenStreetMap (« building:part »: bottom and top height of each part, roof shape):
 // towers, spires, domes, the Eiffel Tower's legs and platforms… (France included: the BD TOPO has only flat blocks)
 const ROOF3D=/^(dome|pyramidal|cone|onion|round)$/;
+const REM3D=tg=>!!(tg.historic||tg.heritage||tg.amenity==='place_of_worship'||/^(church|cathedral|chapel|castle|palace|temple|mosque|synagogue|monastery|shrine)$/.test(tg.building||''));
 async function fetchParts3D(lat,lon,wkm,n){
   const R=Math.PI/180,hw=wkm*500,dla=hw/111320,dlo=hw/(111320*Math.cos(lat*R));
   const bb=`(${(lat-dla).toFixed(5)},${(lon-dlo).toFixed(5)},${(lat+dla).toFixed(5)},${(lon+dlo).toFixed(5)})`,rs='["roof:shape"~"^(dome|pyramidal|cone|onion|round)$"]';
-  const q=`[out:json][timeout:60];(way["building:part"]${bb};relation["building:part"]${bb};way["building"]${rs}${bb};relation["building"]${rs}${bb};);out geom;`;
+  const rb='["building"~"^(church|cathedral|chapel|castle|palace|temple|mosque|synagogue|monastery|shrine)$"]';
+  const q=`[out:json][timeout:60];(way["building:part"]${bb};relation["building:part"]${bb};way["building"]${rs}${bb};relation["building"]${rs}${bb};way["building"]["historic"]${bb};relation["building"]["historic"]${bb};way["building"]["heritage"]${bb};relation["building"]["heritage"]${bb};way${rb}${bb};relation${rb}${bb};way["building"]["amenity"="place_of_worship"]${bb};relation["building"]["amenity"="place_of_worship"]${bb};);out geom;`;
   const r=await tf('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)},70000);if(!r.ok)throw new Error('osm3d');
   const js=await r.json(),gx=lo=>((lo-lon)*111320*Math.cos(lat*R)/(wkm*1000)+.5)*(n-1),gy=la=>(.5-(la-lat)*111320/(wkm*1000))*(n-1),out=[];
   const num=v=>{const x=parseFloat(String(v||'').replace(',','.'));return isFinite(x)?x:null};
+  out.rem=[];
   for(const el of js.elements){const tg=el.tags||{};if(tg['building:part']==='no')continue;
+    const rem=REM3D(tg),rings0=[];
+    if(el.type==='way'&&el.geometry&&el.geometry.length>=4)rings0.push(el.geometry);
+    else if(el.members)for(const m of el.members)if(m.type==='way'&&m.geometry&&m.geometry.length>=4)rings0.push(m.geometry);
+    if(!rings0.length)continue;
+    if(rem&&tg.building&&tg.building!=='no')out.rem.push(rings0.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))); // the whole outline of a monument
+    if(!tg['building:part']&&!ROOF3D.test(tg['roof:shape']||''))continue;
     let h=num(tg.height);if(h===null&&num(tg['building:levels'])!==null)h=3*num(tg['building:levels'])+(num(tg['roof:height'])||0);if(!(h>0))continue;
     let mh=num(tg.min_height);if(mh===null)mh=num(tg['building:min_level'])!==null?3*num(tg['building:min_level']):0;if(!(h>mh))continue;
-    const rings=[];
-    if(el.type==='way'&&el.geometry&&el.geometry.length>=4)rings.push(el.geometry);
-    else if(el.members)for(const m of el.members)if(m.type==='way'&&m.geometry&&m.geometry.length>=4)rings.push(m.geometry);
-    if(!rings.length)continue;
+    const rings=rings0;
     const shape=ROOF3D.test(tg['roof:shape']||'')?tg['roof:shape']:'flat';
-    out.push({mh,h,shape,rh:num(tg['roof:height']),segs:rings.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))})}
+    out.push({mh,h,shape,rem,rh:num(tg['roof:height']),segs:rings.map(rg=>rg.map(p=>[gx(p.lon),gy(p.lat)]))})}
   return out;
 }
 async function fetchOSM(lat,lon,wkm,n,c,bh){
@@ -617,24 +623,39 @@ function buildGrid(){
   // 3D shapes of buildings (OpenStreetMap parts): each part from its bottom to its top height, with its roof
   // (cone, pyramid, dome), standing on the lowest ground under it; they replace the flat block of the building there
   let p3=null,np3=0;
-  if(st.osm3d&&T.parts3d&&T.parts3d.length&&!T.mns){const kz=k*st.bld,mPerCell=step/(st.size/wm),cov=new Uint8Array(N*N),lo=new Float32Array(N*N).fill(1e9),ptop=new Float32Array(V*V).fill(-1e9);
-    for(const p of T.parts3d){const rings=p.segs.map(rg=>rg.map(toCell));let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  let nremO=0;
+  // cells whose centre is inside rings (grid coordinates)
+  const fill=rings=>{let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;const cells=[];
       for(const rg of rings)for(const [x,y] of rg){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-      if(x1<0||y1<0||x0>N||y0>N)continue;
-      const cells=[];
+      if(x1<0||y1<0||x0>N||y0>N)return cells;
       for(let j=Math.max(0,Math.floor(y0));j<=Math.min(N-1,Math.ceil(y1));j++){const yc=j+.5,xs=[];
         for(const rg of rings)for(let e=0;e+1<rg.length;e++){const a=rg[e],b=rg[e+1];if((a[1]>yc)!==(b[1]>yc))xs.push(a[0]+(yc-a[1])/(b[1]-a[1])*(b[0]-a[0]))}
         xs.sort((a,b)=>a-b);for(let e=0;e+1<xs.length;e+=2)for(let i=Math.max(0,Math.ceil(xs[e]-.5));i<=Math.min(N-1,Math.floor(xs[e+1]-.5));i++)if(cl[j*N+i]!==255)cells.push(j*N+i)}
+      return cells};
+  if(st.osm3d&&T.parts3d&&!T.mns){
+    // whole outlines of monuments (historic, heritage, places of worship): every building cell inside becomes a monument
+    if(T.parts3d.rem)for(const rg of T.parts3d.rem){let hit=0;for(const q of fill(rg.map(r=>r.map(toCell))))if(cl[q]===6){cl[q]=10;hit=1}nremO+=hit}
+  }
+  if(st.osm3d&&T.parts3d&&T.parts3d.length&&!T.mns){const kz=k*st.bld,mPerCell=step/(st.size/wm),cov=new Uint8Array(N*N),lo=new Float32Array(N*N).fill(1e9),ptop=new Float32Array(V*V).fill(-1e9);
+    // one colour per group of touching parts: the colour most of its footprint already has (monument or building)
+    const own=new Int32Array(N*N).fill(-1),par=[],vote=[],pc=[],find=a=>{while(par[a]!==a)a=par[a]=par[par[a]];return a};
+    for(const p of T.parts3d){const rings=p.segs.map(rg=>rg.map(toCell));
+      const cells=fill(rings);
       let cx=0,cy=0;const r0=rings[0];for(const [x,y] of r0){cx+=x;cy+=y}cx/=r0.length;cy/=r0.length;
       if(!cells.length){const i=Math.floor(cx),j=Math.floor(cy);if(i>=0&&j>=0&&i<N&&j<N&&cl[j*N+i]!==255)cells.push(j*N+i)}
       if(!cells.length)continue;np3++;
+      const id=par.length;par.push(id);let n10=0,n6=0;
+      for(const q of cells){if(cl[q]===10)n10++;else if(cl[q]===6)n6++;if(own[q]>=0){const a=find(own[q]),b=find(id);if(a!==b)par[a]=b}own[q]=id}
+      vote.push([n10+(p.rem&&!n10&&!n6?1:0),n6]);pc.push(cells);
       let R=.5;for(const [x,y] of r0)R=Math.max(R,Math.hypot(x-cx,y-cy));
       let g0=1e9;for(const q of cells){const i=q%N,j=(q-i)/N;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])g0=Math.min(g0,H[v])}
       const rh=p.shape==='flat'?0:p.rh>0?Math.min(p.rh,p.h-p.mh):/dome|onion|round/.test(p.shape)?Math.min(p.h-p.mh,R*mPerCell):(p.h-p.mh)*.5;
       const wall=g0+(p.h-rh)*kz,bot=g0+p.mh*kz,rf=d=>p.shape==='flat'?0:/dome|onion|round/.test(p.shape)?Math.sqrt(Math.max(0,1-d*d)):1-d;
       for(const q of cells){cov[q]=1;lo[q]=Math.min(lo[q],p.mh>0?bot:-1e9);const i=q%N,j=(q-i)/N;
         for(const [vi,vj] of [[i,j],[i+1,j],[i,j+1],[i+1,j+1]]){const d=Math.min(1,Math.hypot(vi-cx,vj-cy)/R),v=vj*V+vi;ptop[v]=Math.max(ptop[v],wall+rh*kz*rf(d),bot+2*st.lh)}}}
-    if(np3)p3={cov,lo,ptop}}
+    if(np3){const tot=new Map();for(let i=0;i<par.length;i++){const r=find(i),t=tot.get(r)||[0,0];t[0]+=vote[i][0];t[1]+=vote[i][1];tot.set(r,t)}
+      const pcl=new Uint8Array(N*N);for(let i=0;i<par.length;i++){const t=tot.get(find(i)),c=t[0]>=t[1]&&t[0]>0?10:6;for(const q of pc[i])pcl[q]=c}
+      p3={cov,lo,ptop,pcl}}}
   // buildings: real height (m) × vertical scale × chosen factor, at least two layers; none with the surface model (already in it)
   const bc=new Float32Array(N*N),bv=new Float32Array(V*V);let nbc=0;
   if(st.bld>0&&!T.mns)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=j*N+i;if(!isBld(cl[q])||(p3&&p3.cov[q]))continue;
@@ -646,12 +667,12 @@ function buildGrid(){
   let float3=null;
   if(p3){const arch=st.arch&&st.mode==='ams',fg=new Map();
     for(let q=0;q<N*N;q++){if(!p3.cov[q])continue;const i=q%N,j=(q-i)/N,vs=[j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1];
-      if(arch&&p3.lo[q]>-1e8){const z=Math.ceil(p3.lo[q]/st.lh-1e-6)*st.lh;let g=fg.get(z);if(!g)fg.set(z,g=[]);g.push(q);if(isBld(cl[q])){cl[q]=3;bc[q]=0}continue}
-      cl[q]=10;let m=0;for(const v of vs){const d=Math.max(2*st.lh,p3.ptop[v]-H[v]);bv[v]=Math.max(bv[v],d);m=Math.max(m,d)}if(!bc[q])nbc++;bc[q]=m}
-    if(fg.size)float3={ptop:p3.ptop,groups:[...fg].map(([z,cells])=>({z,cells}))}}
+      if(arch&&p3.lo[q]>-1e8){const z=Math.ceil(p3.lo[q]/st.lh-1e-6)*st.lh,key=z+'|'+p3.pcl[q];let g=fg.get(key);if(!g)fg.set(key,g={z,c:p3.pcl[q],cells:[]});g.cells.push(q);if(isBld(cl[q])){cl[q]=3;bc[q]=0}continue}
+      cl[q]=p3.pcl[q];let m=0;for(const v of vs){const d=Math.max(2*st.lh,p3.ptop[v]-H[v]);bv[v]=Math.max(bv[v],d);m=Math.max(m,d)}if(!bc[q])nbc++;bc[q]=m}
+    if(fg.size)float3={ptop:p3.ptop,groups:[...fg.values()]}}
   let hmax=0;for(let v=0;v<V*V;v++)hmax=Math.max(hmax,H[v]+bv[v]);if(float3)for(const g of float3.groups)for(const q of g.cells){const i=q%N,j=(q-i)/N;for(const v of [j*V+i,j*V+i+1,(j+1)*V+i,(j+1)*V+i+1])hmax=Math.max(hmax,float3.ptop[v])}
   const {cf,pieces,merged,grown}=cellFil(cl,N,step);
-  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried,nroad,np3,float3};
+  return {N,V,step,half,H,E,cl,cf,pieces,merged,grown,mn,mx,k,hmax,bc,bv,nbc,ntree,dcI,dcMax,dried,nroad,np3,float3,nremO};
 }
 // plate (one print, one 3MF) of each filament in « pièces à coller » mode; the fond's plate is the socle
 function plOf(f){const p=st.plates&&st.plates[f];if(p>=1)return p;if(f===st.filS)return 1;let n=1;for(let g=0;g<=f;g++)if(g!==st.filS)n++;return n}
@@ -842,9 +863,9 @@ function parts(){
       if(kit)Object.assign(o,{shrink:g2,grp:k=>{const f2=colAt(k,zt);return f2>=0&&pl(f2)===P},keep:k=>colAt(k,zt)<0,
         full:k=>{const z0=bandLo(k,zt);if(z0===null)return false;const f2=colAt(g.rep,z0+0.01),f3=colAt(k,zt);return f2>=0&&f3>=0&&pl(f2)===pl(f3)}});
       const sm=solid(mk,top,()=>g.zlo,o);for(const k of g.cells)m[k]=0;if(sm.I.length)(byF[g.f]=byF[g.f]||[]).push(sm)}
-    if(!kit&&G.float3){const fm=new Uint8Array(NN),f10=st.cat[10];
+    if(!kit&&G.float3){const fm=new Uint8Array(NN);
       for(const g of G.float3.groups){let bx=[N,0,N,0];for(const q of g.cells){fm[q]=1;const i=q%N,j=(q-i)/N;bx=[Math.min(bx[0],i),Math.max(bx[1],i),Math.min(bx[2],j),Math.max(bx[3],j)]}
-        const sm=solid(q=>fm[q]===1,v=>Math.max(G.float3.ptop[v],g.z+2*st.lh),()=>g.z,{flatBottom:true,box:bx});for(const q of g.cells)fm[q]=0;if(sm.I.length)(byF[f10]=byF[f10]||[]).push(sm)}}
+        const sm=solid(q=>fm[q]===1,v=>Math.max(G.float3.ptop[v],g.z+2*st.lh),()=>g.z,{flatBottom:true,box:bx});for(const q of g.cells)fm[q]=0;const fc=st.cat[g.c];if(sm.I.length)(byF[fc]=byF[fc]||[]).push(sm)}}
     for(const f of Object.keys(byF).map(Number).sort((x,y)=>pl(x)-pl(y)||x-y))out.push({name:nm(f),f,m:joinMesh(byF[f]),job:'p'+pl(f)});
     return out}
   return strata();
@@ -952,10 +973,10 @@ function redraw(){
   const sg=new THREE.BufferGeometry();sg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(sp),3));sg.setAttribute('color',new THREE.BufferAttribute(new Float32Array(sp.length),3));
   sg.setIndex(si);sg.computeVertexNormals();sg.userData.cells=Int32Array.from(sc);
   if(bmesh){grp.remove(bmesh);bmesh.geometry.dispose();bmesh=null}
-  if(G.nbc||G.float3){const b1=solid(k=>G.bc[k]>0&&G.cl[k]!==10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b2=solid(k=>G.bc[k]>0&&G.cl[k]===10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b3=[];
-    if(G.float3)for(const g of G.float3.groups){const set=new Set(g.cells);b3.push(solid(k=>set.has(k),v=>q(Math.max(G.float3.ptop[v],g.z+2*st.lh)),()=>g.z))}
-    const b23=b3.length?joinMesh([b2,...b3]):b2,bm=joinMesh([b1,b23]),bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
-    bg.addGroup(0,b1.I.length,0);bg.addGroup(b1.I.length,b23.I.length,1);
+  if(G.nbc||G.float3){const b1=solid(k=>G.bc[k]>0&&G.cl[k]!==10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b2=solid(k=>G.bc[k]>0&&G.cl[k]===10,v=>q(H[v]+G.bv[v]),v=>q(H[v])-0.05,{bottom:false}),b3=[],b4=[];
+    if(G.float3)for(const g of G.float3.groups){const set=new Set(g.cells);(g.c===10?b3:b4).push(solid(k=>set.has(k),v=>q(Math.max(G.float3.ptop[v],g.z+2*st.lh)),()=>g.z))}
+    const b14=b4.length?joinMesh([b1,...b4]):b1,b23=b3.length?joinMesh([b2,...b3]):b2,bm=joinMesh([b14,b23]),bg=new THREE.BufferGeometry();bg.setAttribute('position',new THREE.BufferAttribute(bm.P,3));bg.setIndex(new THREE.BufferAttribute(bm.I,1));bg.computeVertexNormals();
+    bg.addGroup(0,b14.I.length,0);bg.addGroup(b14.I.length,b23.I.length,1);
     bmesh=new THREE.Mesh(bg,[bldMat,remMat]);bmesh.castShadow=bmesh.receiveShadow=true;grp.add(bmesh)}
   if(top){grp.remove(top,side);top.geometry.dispose();side.geometry.dispose()}
   top=new THREE.Mesh(g,topMat);side=new THREE.Mesh(sg,sideMat);
@@ -1275,7 +1296,7 @@ async function loadHere(){
       msg.push(`occupation du sol BD TOPO (${nf(r.zones)} zones${r.nb?', dont '+nf(r.nb)+' bâtiments':''}${r.nrem?', dont '+nf(r.nrem)+' remarquables (châteaux, églises, monuments…)':''})`);if(r.many)msg.push('trop de bâtiments pour cette taille de cadre : zones habitées colorées entières')}
     else{bz.textContent='Chargement de l’occupation du sol (OpenStreetMap)…';const r=await fetchOSM(la,lo,w,n,c,bh);roads=r.roads;msg.push(`occupation du sol OpenStreetMap (${nf(r.k)} zones)`)}
     if(roads)msg.push(`${nf(roads.length)} tronçons de route`)
-    if(st.osm3d&&w<=15){bz.textContent='Chargement des formes 3D des bâtiments (OpenStreetMap)…';try{parts3d=await fetchParts3D(la,lo,w,n);if(parts3d.length)msg.push(`${nf(parts3d.length)} formes 3D de bâtiments (OpenStreetMap)`)}catch(e){msg.push('formes 3D des bâtiments indisponibles')}}
+    if(st.osm3d&&w<=15){bz.textContent='Chargement des formes 3D des bâtiments (OpenStreetMap)…';try{parts3d=await fetchParts3D(la,lo,w,n);if(parts3d.length)msg.push(`${nf(parts3d.length)} formes 3D de bâtiments (OpenStreetMap)`);if(parts3d.rem.length)msg.push(`${nf(parts3d.rem.length)} contours de monuments (OpenStreetMap)`)}catch(e){msg.push('formes 3D des bâtiments indisponibles')}}
     msg.push('roche estimée d’après la pente')}
   catch(e){msg.push('occupation du sol indisponible : zones estimées d’après la pente seulement')}
   for(let k=0;k<n*n;k++)if(g[k]<0.3){c[k]=5;bh[k]=0}
