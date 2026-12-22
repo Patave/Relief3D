@@ -44,6 +44,14 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 button{font:600 16px Barlow,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);cursor:pointer}
 button.main{background:var(--acc);border-color:var(--acc);color:#fff;width:100%;font-size:18px}
 button.sm{min-height:36px;font-size:14px;padding:0 10px}
+#rp{position:fixed;inset:0;z-index:5000;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding:12px 16px;gap:8px}
+#rp[hidden]{display:none}
+#rp .rpH{display:flex;justify-content:space-between;align-items:center;font-size:20px}
+#rp .rpB{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#rp .rpB button.on{background:var(--ink);color:var(--bg)}
+#rpW{flex:1;overflow:auto;background:#80868b;border-radius:8px;touch-action:pan-x pan-y pinch-zoom}
+#rpCv{display:block;cursor:pointer}
+#rp .rpF{display:flex;flex-direction:column;gap:6px}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
 .chips button{font-weight:500;font-size:15px;padding:6px 10px;text-align:left;line-height:1.2}
@@ -284,10 +292,21 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
         <button id="dstl">Télécharger en STL</button>
       </div>
       <p class="note" id="dlN"></p>
+      <p class="note" style="margin-top:14px"><b>Réimprimer certaines pièces.</b> Ouvrez un 3MF déjà créé par l’outil, touchez les pièces ratées, et téléchargez un 3MF qui ne contient qu’elles. Les réglages d’origine ne sont pas nécessaires : tout vient du fichier.</p>
+      <button id="rpOpen">Réimprimer des pièces d’un 3MF…</button>
+      <input type="file" id="rpFile" hidden>
     </section>
   </aside>
 </div>
 
+<div id="rp" hidden>
+  <div class="rpH"><b id="rpT">Réimprimer des pièces</b><button class="sm" id="rpX">Fermer</button></div>
+  <p class="note" id="rpN">Lecture du fichier…</p>
+  <div class="rpB"><span>Zoom</span><button class="sm" data-z="1">1×</button><button class="sm" data-z="2">2×</button><button class="sm" data-z="4">4×</button><button class="sm" data-z="8">8×</button>
+    <button class="sm" id="rpNone">Aucune</button><span id="rpC"></span></div>
+  <div id="rpW"><canvas id="rpCv"></canvas></div>
+  <div class="rpF"><button class="main" id="rpDl" disabled>Télécharger les pièces choisies (3MF)</button><button class="sm" id="rpSet" hidden>Reprendre les réglages enregistrés dans ce fichier</button><p class="note" id="rpD"></p></div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/earcut@2.2.4/dist/earcut.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
@@ -1396,10 +1415,11 @@ async function make3MF(ps,compact){
   await put(`<object id="${pid}" type="model" name="${name}"><components>${ps.map((p,i)=>`<component objectid="${i+2}"/>`).join('')}</components></object></resources><build><item objectid="${pid}" transform="1 0 0 0 1 0 0 0 1 ${cx} ${cy} 0"/></build></model>`)};
   const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config><object id="${pid}"><metadata key="name" value="${name}"/><metadata key="extruder" value="${ix(ps[0].f)+1}"/>${ps.map((p,i)=>`<part id="${i+2}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${ix(p.f)+1}"/></part>`).join('')}</object></config>`;
   const files=[
-    {name:'[Content_Types].xml',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/><Default Extension="xml" ContentType="text/xml"/></Types>')},
+    {name:'[Content_Types].xml',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/><Default Extension="xml" ContentType="text/xml"/><Default Extension="json" ContentType="application/json"/></Types>')},
     {name:'_rels/.rels',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')},
     {name:'3D/3dmodel.model',gen:model},
-    {name:'Metadata/model_settings.config',data:enc.encode(cfg)}];
+    {name:'Metadata/model_settings.config',data:enc.encode(cfg)},
+    {name:'Metadata/relief3d.json',data:enc.encode(JSON.stringify({app:'Atelier relief 3D',v:1,st}))}];
   if(st.mode==='mono'){const bl=bandLayers(),lh=st.lh;
     const codes=bl.map(b=>`<code print_z="${(b.z+lh).toFixed(2)}" type="0" extruder="1" color="${st.fil[b.f].toUpperCase()}" extra="" gcode="M600"/>`).join('');
     files.push({name:'Metadata/Prusa_Slicer_custom_gcode_per_print_z.xml',data:enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n<custom_gcodes_per_print_z>${codes}<mode value="SingleExtruder"/></custom_gcodes_per_print_z>`)});
@@ -1454,7 +1474,126 @@ $('dstl').onclick=()=>busy('Préparation des STL…',async()=>{
     $('dlN').className='note';$('dlN').textContent=`${fn} · ${nf(z.size/1048576,1)} Mo : ${fl.length} fichiers STL, un par couleur. Ouvrez le ZIP pour les extraire (sur iPad : toucher le fichier dans l’app Fichiers).`}
   catch(e){expErr(e)}});
 
-window.relief={get G(){return G},get T(){return T},get st(){return st}}; // lecture seule, pour les tests
+
+/* ---------- reprint some pieces of an existing 3MF (no settings needed: everything comes from the file) ---------- */
+function unzipList(buf){const dv=new DataView(buf),u8=new Uint8Array(buf),td=new TextDecoder();let e=u8.length-22;
+  while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error('ce fichier n’est pas un 3MF lisible');
+  let n=dv.getUint16(e+10,true),off=dv.getUint32(e+16,true);
+  if((off===0xffffffff||n===0xffff)&&e>=20&&dv.getUint32(e-20,true)===0x07064b50){const z=Number(dv.getBigUint64(e-12,true));n=Number(dv.getBigUint64(z+32,true));off=Number(dv.getBigUint64(z+48,true))}
+  const out=new Map();
+  for(let i=0;i<n&&dv.getUint32(off,true)===0x02014b50;i++){const meth=dv.getUint16(off+10,true),nl=dv.getUint16(off+28,true),xl=dv.getUint16(off+30,true),cl=dv.getUint16(off+32,true);
+    let csz=dv.getUint32(off+20,true),usz=dv.getUint32(off+24,true),lo=dv.getUint32(off+42,true);const name=td.decode(u8.subarray(off+46,off+46+nl));
+    for(let x=off+46+nl,xe=x+xl;x+4<=xe;){const id=dv.getUint16(x,true),sz=dv.getUint16(x+2,true);
+      if(id===1){let q=x+4;if(usz===0xffffffff){usz=Number(dv.getBigUint64(q,true));q+=8}if(csz===0xffffffff){csz=Number(dv.getBigUint64(q,true));q+=8}if(lo===0xffffffff)lo=Number(dv.getBigUint64(q,true))}x+=4+sz}
+    const ds=lo+30+dv.getUint16(lo+26,true)+dv.getUint16(lo+28,true);out.set(name,{meth,raw:u8.subarray(ds,ds+csz)});off+=46+nl+xl+cl}
+  return out}
+const zStream=en=>{const s=new Blob([en.raw]).stream();return en.meth===8?s.pipeThrough(new DecompressionStream('deflate-raw')):s};
+const zText=en=>new Response(zStream(en)).text();
+// grows a typed array as needed
+function gArr(T){let a=new T(1<<16),n=0;return{push(x){if(n===a.length){const b=new T(a.length*2);b.set(a);a=b}a[n++]=x},get len(){return n},done(){return a.slice(0,n)}}}
+async function readModel(en,prog){
+  const att=(t,k)=>{const i=t.indexOf(' '+k+'="');if(i<0)return null;const j=t.indexOf('"',i+k.length+3);return t.slice(i+k.length+3,j)};
+  const objs=new Map(),mats=[],items=[];let cur=null,carry='',nb=0;
+  const rd=zStream(en).pipeThrough(new TextDecoderStream()).getReader();
+  for(;;){const {value,done}=await rd.read();if(done)break;nb+=value.length;let t=carry+value;const last=t.lastIndexOf('>');carry=t.slice(last+1);t=t.slice(0,last+1);
+    let i=0;while((i=t.indexOf('<',i))>=0){const j=t.indexOf('>',i),g=t.slice(i+1,j);i=j+1;
+      if(g.startsWith('vertex ')){cur.P.push(+att(g,'x'));cur.P.push(+att(g,'y'));cur.P.push(+att(g,'z'))}
+      else if(g.startsWith('triangle ')){cur.I.push(+att(g,'v1'));cur.I.push(+att(g,'v2'));cur.I.push(+att(g,'v3'))}
+      else if(g.startsWith('object ')){cur={id:att(g,'id'),name:att(g,'name')||'',pindex:+(att(g,'pindex')||0),P:gArr(Float32Array),I:gArr(Uint32Array),comp:[]}}
+      else if(g==='/object'){if(cur){objs.set(cur.id,cur);cur=null}}
+      else if(g.startsWith('component ')){if(cur)cur.comp.push(att(g,'objectid'))}
+      else if(g.startsWith('base ')){mats.push({name:att(g,'name')||'',col:(att(g,'displaycolor')||'#888888').slice(0,7)})}
+      else if(g.startsWith('item ')){items.push({id:att(g,'objectid'),tr:(att(g,'transform')||'1 0 0 0 1 0 0 0 1 0 0 0').trim().split(/\s+/).map(Number)})}}
+    if(prog)await prog(nb)}
+  return {objs,mats,items}}
+// pieces = connected parts of every mesh, with their filament and place on the plate
+function splitPieces(md,cfgExt){const out=[];
+  const place=(o,tr)=>{if(o.comp.length){for(const c of o.comp){const m=md.objs.get(c);if(m)place(m,tr)}return}
+    const P=o.P.done(),I=o.I.done(),nv=P.length/3;if(!I.length)return;
+    for(let v=0;v<nv;v++){const x=P[3*v],y=P[3*v+1],z=P[3*v+2];P[3*v]=x*tr[0]+y*tr[3]+z*tr[6]+tr[9];P[3*v+1]=x*tr[1]+y*tr[4]+z*tr[7]+tr[10];P[3*v+2]=x*tr[2]+y*tr[5]+z*tr[8]+tr[11]}
+    const par=new Int32Array(nv);for(let v=0;v<nv;v++)par[v]=v;const f=a=>{while(par[a]!==a)a=par[a]=par[par[a]];return a};
+    for(let t=0;t<I.length;t+=3){const a=f(I[t]),b=f(I[t+1]),c=f(I[t+2]);par[b]=a;par[f(c)]=a}
+    const ix=new Map(),cnt=[];for(let t=0;t<I.length;t+=3){const r=f(I[t]);let k=ix.get(r);if(k===undefined){ix.set(r,k=cnt.length);cnt.push(0)}cnt[k]++}
+    const start=new Int32Array(cnt.length+1);for(let k=0;k<cnt.length;k++)start[k+1]=start[k]+cnt[k];const fill=start.slice(0,-1),tri=new Int32Array(I.length/3);
+    for(let t=0;t<I.length;t+=3)tri[fill[ix.get(f(I[t]))]++]=t;
+    const ext=cfgExt.get(o.id)||o.pindex+1;
+    for(let k=0;k<cnt.length;k++){const ts=tri.subarray(start[k],start[k+1]);let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,z0=1e9,z1=-1e9;
+      for(const t of ts)for(let e=0;e<3;e++){const v=I[t+e];x0=Math.min(x0,P[3*v]);x1=Math.max(x1,P[3*v]);y0=Math.min(y0,P[3*v+1]);y1=Math.max(y1,P[3*v+1]);z0=Math.min(z0,P[3*v+2]);z1=Math.max(z1,P[3*v+2])}
+      out.push({P,I,ts,ext,name:o.name,bb:[x0,x1,y0,y1,z0,z1],sel:false,k:out.length})}};
+  const it=md.items.length?md.items:[...md.objs.keys()].map(id=>({id,tr:[1,0,0,0,1,0,0,0,1,0,0,0]}));
+  for(const x of it){const o=md.objs.get(x.id);if(o)place(o,x.tr)}
+  return out}
+const RP={pcs:[],mats:[],zoom:1,name:'',saved:null};
+function rpUp(P,I,t){const a=I[t],b=I[t+1],c=I[t+2],ux=P[3*b]-P[3*a],uy=P[3*b+1]-P[3*a+1],vx=P[3*c]-P[3*a],vy=P[3*c+1]-P[3*a+1];return ux*vy-uy*vx}
+// top view drawn pixel by pixel: the highest piece wins each pixel, which also tells which piece is touched
+const RPMAX=9e6;
+function rpBox(){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const p of RP.pcs){x0=Math.min(x0,p.bb[0]);x1=Math.max(x1,p.bb[1]);y0=Math.min(y0,p.bb[2]);y1=Math.max(y1,p.bb[3])}return [x0-4,x1+4,y0-4,y1+4]}
+function rpScale(z){const [x0,x1,y0,y1]=rpBox(),W=$('rpW'),s1=Math.min((W.clientWidth-4)/(x1-x0),(W.clientHeight-4)/(y1-y0));return {s1,ok:(x1-x0)*s1*z*(y1-y0)*s1*z<=RPMAX&&Math.max(x1-x0,y1-y0)*s1*z<=4096}}
+function rpRaster(){const [x0,x1,y0,y1]=rpBox(),sc=rpScale(RP.zoom).s1*RP.zoom,Wp=Math.max(1,Math.round((x1-x0)*sc)),Hp=Math.max(1,Math.round((y1-y0)*sc));
+  const id=new Int32Array(Wp*Hp).fill(-1),zb=new Float32Array(Wp*Hp).fill(-1e9);
+  for(const p of RP.pcs){const P=p.P,I=p.I,pk=p.k;
+    for(const t of p.ts){if(rpUp(P,I,t)<=1e-9)continue;const a=3*I[t],b=3*I[t+1],c=3*I[t+2];
+      const ax=(P[a]-x0)*sc,ay=(y1-P[a+1])*sc,bx=(P[b]-x0)*sc,by=(y1-P[b+1])*sc,cx=(P[c]-x0)*sc,cy=(y1-P[c+1])*sc,z=Math.max(P[a+2],P[b+2],P[c+2]);
+      const i0=Math.max(0,Math.floor(Math.min(ax,bx,cx))),i1=Math.min(Wp-1,Math.ceil(Math.max(ax,bx,cx))),j0=Math.max(0,Math.floor(Math.min(ay,by,cy))),j1=Math.min(Hp-1,Math.ceil(Math.max(ay,by,cy)));
+      const ar=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);if(!ar)continue;
+      for(let j=j0;j<=j1;j++){const y=j+.5;for(let i=i0;i<=i1;i++){const x=i+.5,w0=((bx-ax)*(y-ay)-(by-ay)*(x-ax))*ar,w1=((cx-bx)*(y-by)-(cy-by)*(x-bx))*ar,w2=((ax-cx)*(y-cy)-(ay-cy)*(x-cx))*ar;
+        if(w0>=0&&w1>=0&&w2>=0){const q=j*Wp+i;if(z>=zb[q]){zb[q]=z;id[q]=pk}}}}}}
+  RP.ras={id,Wp,Hp,x0,y1,sc}}
+function rpDraw(){const cv=$('rpCv');if(!RP.pcs.length)return;if(!RP.ras)rpRaster();const {id,Wp,Hp}=RP.ras;
+  cv.width=Wp;cv.height=Hp;cv.style.width=Wp+'px';cv.style.height=Hp+'px';
+  const col=RP.pcs.map(p=>{if(p.sel)return [255,59,31];const m=RP.mats[p.ext-1],n=parseInt((m?m.col:'#999999').slice(1),16),k=.75+.35*((p.k*0.618)%1),f=c=>Math.max(0,Math.min(255,Math.round(c*k)));return [f(n>>16),f(n>>8&255),f(n&255)]});
+  const img=new ImageData(Wp,Hp),d=img.data;
+  for(let j=0;j<Hp;j++)for(let i=0;i<Wp;i++){const q=j*Wp+i,v=id[q],o=4*q;d[o+3]=255;if(v<0){d[o]=128;d[o+1]=134;d[o+2]=139;continue}
+    const c=col[v],edge=(i+1<Wp&&id[q+1]!==v)||(j+1<Hp&&id[q+Wp]!==v)||(i>0&&id[q-1]!==v)||(j>0&&id[q-Wp]!==v),e=edge?(RP.pcs[v].sel?1.6:.45):1;
+    d[o]=Math.min(255,c[0]*e);d[o+1]=Math.min(255,c[1]*e);d[o+2]=Math.min(255,c[2]*e)}
+  cv.getContext('2d').putImageData(img,0,0);
+  const n=RP.pcs.filter(p=>p.sel).length;$('rpC').textContent=n?`${n} pièce${n>1?'s':''} choisie${n>1?'s':''}`:'Touchez les pièces à réimprimer';$('rpDl').disabled=!n;
+  for(const b of document.querySelectorAll('#rp [data-z]')){b.classList.toggle('on',+b.dataset.z===RP.zoom);b.disabled=!rpScale(+b.dataset.z).ok}}
+function rpPick(ev){const R=RP.ras;if(!R)return;const r=$('rpCv').getBoundingClientRect(),i=Math.floor((ev.clientX-r.left)*R.Wp/r.width),j=Math.floor((ev.clientY-r.top)*R.Hp/r.height);
+  if(i<0||j<0||i>=R.Wp||j>=R.Hp)return;let v=R.id[j*R.Wp+i];
+  if(v<0)for(let d=1;d<=6&&v<0;d++)for(let jj=j-d;jj<=j+d&&v<0;jj++)for(let ii=i-d;ii<=i+d;ii++){if(ii<0||jj<0||ii>=R.Wp||jj>=R.Hp)continue;const w=R.id[jj*R.Wp+ii];if(w>=0){v=w;break}} // a tap just beside a small piece
+  if(v>=0){RP.pcs[v].sel=!RP.pcs[v].sel;rpDraw()}}
+async function rpLoad(file){const N=$('rpN');$('rp').hidden=false;RP.pcs=[];RP.ras=null;RP.saved=null;$('rpSet').hidden=true;$('rpN').className='note';$('rpD').textContent='';$('rpDl').disabled=true;
+  const cv=$('rpCv');cv.width=cv.height=0;RP.name=file.name.replace(/\.3mf$/i,'');$('rpT').textContent=file.name;
+  try{if(!window.DecompressionStream)throw new Error('ce navigateur ne sait pas ouvrir les 3MF (mettez à jour Safari)');
+    N.textContent='Lecture du fichier…';const zs=unzipList(await file.arrayBuffer());
+    const me=[...zs.keys()].find(k=>/\.model$/i.test(k));if(!me)throw new Error('pas de modèle 3D dans ce fichier');
+    const cfgExt=new Map(),ce=zs.get('Metadata/model_settings.config');
+    if(ce){const t=await zText(ce);for(const m of t.matchAll(/<part id="([^"]+)"[^>]*>([\s\S]*?)<\/part>/g)){const e=m[2].match(/key="extruder" value="(\d+)"/);if(e)cfgExt.set(m[1],+e[1])}}
+    const sj=zs.get('Metadata/relief3d.json');if(sj){try{RP.saved=JSON.parse(await zText(sj));$('rpSet').hidden=!(RP.saved&&RP.saved.st)}catch(e){}}
+    const tot=me&&zs.get(me).raw.length;
+    const md=await readModel(zs.get(me),async nb=>{N.textContent=`Lecture du modèle… ${nf(nb/1e6,0)} millions de caractères`;await new Promise(r=>setTimeout(r,0))});
+    RP.mats=md.mats;N.textContent='Séparation des pièces…';await new Promise(r=>setTimeout(r,30));
+    RP.pcs=splitPieces(md,cfgExt);
+    const byE={};for(const p of RP.pcs)byE[p.ext]=(byE[p.ext]||0)+1;
+    N.textContent=`${nf(RP.pcs.length)} pièces séparées (`+Object.entries(byE).map(([e,n])=>`${nf(n)} en ${RP.mats[e-1]?RP.mats[e-1].name:'filament '+e}`).join(', ')+`). Touchez une pièce pour la choisir, touchez-la encore pour l’enlever. Zoomez pour les petites pièces.`;
+    RP.zoom=1;RP.ras=null;await new Promise(r=>setTimeout(r,30));rpDraw()}
+  catch(e){N.className='note err';N.textContent='Impossible d’ouvrir ce fichier : '+(e.message||e)}}
+async function rpExport(){const sel=RP.pcs.filter(p=>p.sel);if(!sel.length)return;const enc=new TextEncoder(),D=$('rpD');D.textContent='Préparation…';
+  try{const k=sel.length,mats=`<basematerials id="1">${RP.mats.map(m=>`<base name="${esc(m.name)}" displaycolor="${m.col.toUpperCase()}FF"/>`).join('')}</basematerials>`;
+    const model=async write=>{const put=t=>write(enc.encode(t));
+      await put(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${esc(RP.name)}</metadata><metadata name="Application">Atelier relief 3D</metadata><resources>${mats}`);
+      for(let i=0;i<k;i++){const p=sel[i],map=new Map(),Q=[],J=[],z0=p.bb[4];
+        for(const t of p.ts)for(let e=0;e<3;e++){const v=p.I[t+e];let w=map.get(v);if(w===undefined){map.set(v,w=Q.length/3);Q.push(p.P[3*v],p.P[3*v+1],p.P[3*v+2]-z0)}J.push(w)}
+        await put(`<object id="${i+2}" type="model" name="Pièce ${i+1}" pid="1" pindex="${Math.max(0,p.ext-1)}">`);await meshXML({P:Q,I:J},put);await put('</object>')}
+      for(let i=0;i<k;i++)await put(`<object id="${k+2+i}" type="model" name="Pièce ${i+1} (${esc(sel[i].name)})"><components><component objectid="${i+2}"/></components></object>`);
+      await put(`</resources><build>${sel.map((p,i)=>`<item objectid="${k+2+i}"/>`).join('')}</build></model>`)};
+    const cfg=`<?xml version="1.0" encoding="UTF-8"?>\n<config>${sel.map((p,i)=>`<object id="${k+2+i}"><metadata key="name" value="Pièce ${i+1}"/><metadata key="extruder" value="${p.ext}"/><part id="${i+2}" subtype="normal_part"><metadata key="name" value="Pièce ${i+1}"/><metadata key="extruder" value="${p.ext}"/></part></object>`).join('')}</config>`;
+    const files=[{name:'[Content_Types].xml',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>')},
+      {name:'_rels/.rels',data:enc.encode('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')},
+      {name:'3D/3dmodel.model',gen:model},{name:'Metadata/model_settings.config',data:enc.encode(cfg)}];
+    const fn=`${slug(RP.name)}-reimpression-${k}-piece${k>1?'s':''}.3mf`,blob=await zip(files);await saveFile(fn,blob);
+    D.textContent=`${fn} : ${k} pièce${k>1?'s':''}, chacune comme un objet séparé, posée à plat, à sa place d’origine sur le plateau. Dans Bambu Studio, utilisez « Disposer » pour les rapprocher.`}
+  catch(e){D.textContent='Le fichier n’a pas pu être préparé : '+(e.message||e)}}
+$('rpOpen').onclick=()=>$('rpFile').click();
+$('rpFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)rpLoad(f)};
+$('rpX').onclick=()=>{$('rp').hidden=true;RP.pcs=[];RP.ras=null};
+$('rpCv').addEventListener('click',rpPick);
+for(const b of document.querySelectorAll('#rp [data-z]'))b.onclick=()=>{RP.zoom=+b.dataset.z;RP.ras=null;rpDraw()};
+$('rpNone').onclick=()=>{for(const p of RP.pcs)p.sel=false;rpDraw()};
+$('rpDl').onclick=rpExport;
+$('rpSet').onclick=()=>{if(!RP.saved||!RP.saved.st)return;Object.assign(st,RP.saved.st);save();location.reload()};
+window.relief={get RP(){return RP},get G(){return G},get T(){return T},get st(){return st}}; // lecture seule, pour les tests
 /* start */
 const p0=PRN.find(x=>x.id===st.prn);if(p0&&!p0.ms&&st.mode==='ams')st.mode='kit';
 $('lat').value=st.lat;$('lon').value=st.lon;$('wkmN').value=st.wkm;$('wkm').value=Math.min(60,st.wkm);
